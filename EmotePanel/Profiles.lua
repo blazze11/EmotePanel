@@ -38,6 +38,10 @@ local settings = {
     {"showKeybindLegend", "Appearance", "Keybind legend", "boolean", true},
     {"showLegendHint", "Appearance", "Legend hint", "boolean", true},
     {"showWheelTooltips", "Appearance", "Wheel tooltips", "boolean", false},
+    {"combatGlowColor", "Appearance", "Combat glow", "string", "red"},
+    {"tintWheelSegments", "Appearance", "Tint wheel segments", "boolean", true},
+    {"wheelTintStrength", "Appearance", "Tint strength", "number", ns.Wheel.DEFAULT_TINT_STRENGTH, 0, 100, 1},
+    {"wheelScale", "Appearance", "Wheel Scale", "number", ns.Wheel.DEFAULT_SCALE, ns.Wheel.MIN_SCALE, ns.Wheel.MAX_SCALE, ns.Wheel.SCALE_STEP},
     {"macroCooldowns", "Appearance", "Action cooldowns", "boolean", true},
     {"wheelSounds", "Appearance", "Wheel sounds", "boolean", true},
     {"wheelVibration", "Appearance", "Vibration", "boolean", false},
@@ -303,8 +307,14 @@ local function ValidOperation(op)
     if op.kind == "setting" then
         local spec = settingByKey[op.field]
         if not spec or type(value) ~= spec[4] then return false end
-        if spec[4] == "number" then return value >= spec[6] and value <= spec[7] and (op.field == "minimapAngle" or value % 10 == 0) end
-        if spec[4] == "string" then return value == "auto" or Widgets.GLYPH_STYLES[value] ~= nil end
+        if spec[4] == "number" then
+            local step = spec[8] or 10
+            return value >= spec[6] and value <= spec[7] and (op.field == "minimapAngle" or value % step == 0)
+        end
+        if spec[4] == "string" then
+            if op.field == "combatGlowColor" then return value == "red" or value == "class" end
+            return value == "auto" or Widgets.GLYPH_STYLES[value] ~= nil
+        end
         return true
     elseif op.kind == "position" then
         return type(value) == "table" and OnlyKeys(value, {point = true, relativePoint = true, x = true, y = true}) and anchors[value.point] and anchors[value.relativePoint]
@@ -413,8 +423,7 @@ local function CurrentAction(ref)
         local known = C_SpellBook.IsSpellKnown(ref.id)
         return not issecretvalue(known) and known
     elseif ref.kind == "item" then
-        local count = C_Item.GetItemCount(ref.id)
-        return not issecretvalue(count) and count and count > 0
+        return Entries.IsItemCarried(ref.id)
     elseif ref.kind == "toy" then
         local owned = PlayerHasToy(ref.id)
         return not issecretvalue(owned) and owned
@@ -927,6 +936,7 @@ local function RefreshLive()
     local panel = ns.panel
     if panel.frame then
         panel.frame:Hide()
+        panel:PrepareCategoryIcons()
         panel:RefreshWheel()
         panel:LoadPosition()
         if panel.RefreshMinimapPosition then panel:RefreshMinimapPosition() end

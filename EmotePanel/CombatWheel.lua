@@ -38,7 +38,7 @@ function EmotePanel:BuildCombatLayout()
     local function AddPage(id, source)
         local page = Pages.GetPageNavigation(id, source)
         page.mode, page.category = source.mode, source.category
-        page.first, page.count, page.title = source.first, source.count, source.title
+        page.first, page.number, page.count, page.title = source.first, source.number, source.count, source.title
         page.snapshot, page.actions = {}, {}
         for sector = 1, source.count do
             local mode, key, data = Pages.GetSectorEntry(sector, source, true)
@@ -69,7 +69,9 @@ function EmotePanel:BuildCombatLayout()
             elseif kind == "spell" then
                 value = data.actionID
             elseif kind == "item" then
-                value = "item:" .. data.actionID
+                local itemID = data.actionID
+                value = "item:" .. itemID
+                Entries.RequestActionItemData(itemID)
             elseif kind == "toy" then
                 value = data.actionID
             elseif kind == "action" then
@@ -138,6 +140,7 @@ function EmotePanel:ShowCombatPage(index, selection, navigation)
     end
     if not self.combatView then
         self.combatView = true
+        self:ShowCombatGlow()
         if self.gamepadInput then self.gamepadInput:Hide() end
         if self.customMessageDialog then self.customMessageDialog:Hide() end
         StaticPopup_Hide("EMOTEPANEL_RESET_BUTTON")
@@ -164,17 +167,51 @@ function EmotePanel:ShowCombatPage(index, selection, navigation)
     if changedPage then self:AnimateWheelPage(navigation) end
 end
 
-function EmotePanel:CloseCombatDisplay()
-    if not self.combatView then return end
-    self.frame:Hide()
+local function ReleaseCombatDisplay(self)
     self.combatView = nil
     table.insert(UISpecialFrames, self.frame:GetName())
     if self.gamepadInput then self.gamepadInput:Show() end
+end
+
+function EmotePanel:CloseCombatDisplay()
+    if not self.combatView then return end
+    self.frame:Hide()
+    ReleaseCombatDisplay(self)
     if not InCombatLockdown() then self:LoadPosition() end
     self:ShowStartPage()
     Pages.HandleAutomaticActionsChanged()
-    -- The secure state driver can close the wheel after PLAYER_REGEN_ENABLED.
     ns.SettingsUI.RestoreAfterCombat()
+end
+
+function EmotePanel:ResumeCombatWheel()
+    if not self.combatView or InCombatLockdown() then return end
+    -- Release the combat controls without hiding the shared display.
+    local input = self.combatInput
+    local pressed = input:GetAttribute("press-target")
+    local selection = type(pressed) == "number" and pressed or self.selected
+    local origin = self.combatPages[input:GetAttribute("submenu-origin")]
+    input:Hide()
+    ClearOverrideBindings(input)
+    for _, attribute in ipairs({"press-page", "press-target", "press-button", "legend-pressed", "submenu-origin", "submenu-sector"}) do
+        input:SetAttribute(attribute, nil)
+    end
+    self:StopWheelMouseTooltip()
+    self.wheelTooltip:Hide()
+    self:SetWheelPressed(nil)
+    if Pages.currentPage.mode == "pet" then
+        local dead = UnitIsDead("pet")
+        if not Entries.HasSummonedPet() or (not issecretvalue(dead) and dead) then
+            self:CloseCombatDisplay()
+            return
+        end
+    end
+
+    ReleaseCombatDisplay(self)
+    self.combatGlow.fade:Play()
+    self:RestoreCombatPage(selection, origin)
+    self:LoadPosition()
+    self:CombatDebug("Wheel", "combat ended", Pages.currentPage.title)
+    return true
 end
 
 function EmotePanel:ActivateCombatSector(sector, fromMouse)
@@ -357,15 +394,23 @@ local PRE_CLICK = [[
         if type(target) == "number" then self:CallMethod("DrawPress", button, target) end
         return
     end
+    local pressedButton = self:GetAttribute("press-button")
+    if pressedButton and pressedButton ~= button then
+        self:CallMethod("DebugClick", "Input", "Ignored release", button, "waiting for " .. pressedButton, "page " .. page)
+        return
+    end
     local pressedTarget = self:GetAttribute("press-target")
-    local pressed = self:GetAttribute("press-page") == page and self:GetAttribute("press-button") == button
+    local pressed = pressedButton == button and self:GetAttribute("press-page") == page
     if button == "Accept" or button == "PetAutocast" or markSelf or selectPing then target = pressedTarget end
     self:SetAttribute("press-page", nil)
     self:SetAttribute("press-target", nil)
     self:SetAttribute("press-button", nil)
     self:CallMethod("DrawPress", button)
     if not target or not pressed or pressedTarget ~= target or (toggleAutocast and type(target) ~= "number") then
-        if button == "Accept" then self:CallMethod("DebugClick", "Input", "A/Cross canceled", "page " .. page) end
+        if button == "Accept" or mouseClick then
+            local reason = not pressed and "no matching press" or not pressedTarget and "no sector pressed" or "pointer moved"
+            self:CallMethod("DebugClick", "Input", "Canceled release", button, reason, "page " .. page)
+        end
         return
     end
 
@@ -460,6 +505,7 @@ local PRE_CLICK = [[
                     self:CallMethod("ShowUnavailable", "no-target", sector)
                 end
             elseif kind == "spell" or kind == "item" or kind == "macro" or kind == "toy" then
+                if kind == "item" then self:CallMethod("TraceItemBeforeClick", value) end
                 self:SetAttribute(kind == "macro" and "macrotext" or kind, value)
                 self:SetAttribute("type", kind)
                 self:SetAttribute("commit", true)
@@ -480,7 +526,8 @@ local POST_CLICK = [[
     if self:GetAttribute("autocast-commit") then
         self:CallMethod("RefreshPetAutocast")
     elseif kind then
-        self:CallMethod("FinishSecureAction", kind, close, button)
+        local item = kind == "item" and self:GetAttribute("item") or nil
+        self:CallMethod("FinishSecureAction", kind, close, button, item)
     end
     self:SetAttribute("type", nil)
     self:SetAttribute("spell", nil)
@@ -534,10 +581,17 @@ local function ReadAim(button, count)
     return best
 end
 
+local function GetItemDataState(item)
+    local itemID = tonumber(item:match("^item:(%d+)$"))
+    if not itemID then return "unknown" end
+    return C_Item.IsItemDataCachedByID(itemID) and "cached" or "pending"
+end
+
 local function CreateCombatInput(self)
     local button = CreateFrame("Button", Bindings.INPUT_NAME, UIParent, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
     button:Hide()
     button:SetAttribute("nodeignore", true)
+    button:SetAttribute("ignoregamepadhotkey", true)
     button:SetFrameStrata("DIALOG")
     button:SetFrameLevel(self.frame:GetFrameLevel() + 10)
     button:SetClampedToScreen(true)
@@ -561,7 +615,7 @@ local function CreateCombatInput(self)
         menu:Show()
     end
     button:SetAttribute("_onstate-combat", [[
-        if newstate ~= "combat" then self:RunAttribute("close-wheel") end
+        if newstate == "peace" and self:IsShown() then self:CallMethod("ResumeDisplay") end
     ]])
     button:SetAttribute("_onstate-pet", [[
         if newstate ~= "alive" and self:IsShown() and self:GetAttribute("pet-wheel") then
@@ -574,6 +628,7 @@ local function CreateCombatInput(self)
         EmotePanel:ShowCombatPage(page, sector, navigation)
     end
     function button:CloseDisplay() EmotePanel:CloseCombatDisplay() end
+    function button:ResumeDisplay() EmotePanel:ResumeCombatWheel() end
     function button:DrawSelection(sector, showTooltip, dpad)
         EmotePanel:Select(sector, showTooltip, dpad and SOUNDKIT.GAMEPAD_RADIAL_MENU_TAB_OVER, dpad)
     end
@@ -594,13 +649,19 @@ local function CreateCombatInput(self)
         if EmotePanel.combatDebug then EmotePanel:CombatDebug("Unavailable", kind, "sector " .. sector) end
         Widgets.ShowError("Unavailable in combat.", LE_GAME_ERR_AFFECTING_COMBAT)
     end
-    function button:FinishSecureAction(kind, close, input)
+    local itemDataBefore
+    function button:TraceItemBeforeClick(item)
+        if EmotePanel.combatDebug then itemDataBefore = GetItemDataState(item) end
+    end
+    function button:FinishSecureAction(kind, close, input, item)
         if EmotePanel.combatDebug then
             local movementHeld = close and EmotePanelSavedVars.lockMovementStick ~= false and Input.GetHeldMovementStick()
             local page = EmotePanel.combatPages[self:GetAttribute("page")]
+            local itemState = item and ("item data %s before, %s after"):format(itemDataBefore or "unknown", GetItemDataState(item))
             EmotePanel:CombatDebug("Secure click", kind, page.title, "sector " .. self:GetAttribute("sector"),
-                input, movementHeld and "movement held until neutral" or nil)
+                input, movementHeld and "movement held until neutral" or nil, item, itemState)
         end
+        itemDataBefore = nil
     end
     function button:DebugClick(...) EmotePanel:CombatDebug(...) end
     button:SetScript("OnEnter", function() EmotePanel:StartWheelMouseTooltip() end)
@@ -664,6 +725,8 @@ function EmotePanel:SyncCombatWheel(refreshControls)
     -- Keep the snapshot and protected attributes fixed while combat owns the wheel.
     if InCombatLockdown() or self.combatView or not self.wheel or self.migratingWheelBinding then return end
     if not refreshControls and not self.combatLayoutDirty then return end
+    local bindingSet = GetCurrentBindingSet()
+    if bindingSet ~= 1 and bindingSet ~= 2 then return end
     local legacyKeys = Bindings.GetLegacyWheelKeys()
     local hasPetBinding = self.supportsPetWheel and self:HasWheelBinding(true)
     if #legacyKeys == 0 and not self:HasWheelBinding() and not hasPetBinding and not self.combatInput then return end
@@ -702,9 +765,10 @@ function EmotePanel:SyncCombatWheel(refreshControls)
         end
     end
     self:SyncCombatResume()
-    if new then
-        RegisterStateDriver(button, "combat", "[combat] combat; peace")
-        if self.supportsPetWheel then RegisterStateDriver(button, "pet", "[@pet,exists,nodead] alive; unavailable") end
+    if new then RegisterStateDriver(button, "combat", "[combat] combat; peace") end
+    if self.supportsPetWheel and not button.petStateRegistered then
+        RegisterStateDriver(button, "pet", "[@pet,exists,nodead] alive; unavailable")
+        button.petStateRegistered = true
     end
     Bindings.MigrateWheelBindings(self, legacyKeys)
 
@@ -722,6 +786,8 @@ function EmotePanel:ConfigureCombatInput(button)
     local position = self:GetWheelPosition()
     local point, relativePoint, x, y = position.point, position.relativePoint, position.x, position.y
     self.combatPosition = { point, relativePoint, x, y }
+    local wheelScale = self.frame:GetScale()
+    if button:GetScale() ~= wheelScale then button:SetScale(wheelScale) end
     button:SetSize(width, height)
     button:ClearAllPoints()
     button:SetPoint(point, UIParent, relativePoint, x, y)

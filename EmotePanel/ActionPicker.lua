@@ -11,7 +11,7 @@ local hookedMenus = {}
 local function GetMenuItemAction(menu)
     local bag, slot = menu:GetBagAndSlot()
     if issecretvalue(bag) or issecretvalue(slot) or type(bag) ~= "number" or type(slot) ~= "number" then return end
-    return Entries.GetItemAction(C_Container.GetContainerItemInfo(bag, slot), true)
+    return Entries.GetBagItemAction(C_Container.GetContainerItemInfo(bag, slot), true)
 end
 
 local function HookConsolePortActionMenu(menu, getAction)
@@ -120,9 +120,20 @@ function ActionPicker.Create(mainPanel)
         scroll:SetVerticalScroll(0)
         panel:refresh()
     end)
+    local upgradeRanks = Widgets.CreateRedButton(panel, "Upgrade to Highest Ranks")
+    upgradeRanks:SetSize(180, 24)
+    upgradeRanks:SetPoint("TOPLEFT", highestRank, "BOTTOMLEFT", 0, -6)
+    Widgets.AddSettingsTooltip(upgradeRanks, "Upgrade to Highest Ranks",
+        "Replace selected lower ranks with the highest learned rank. If that rank is already selected, keep its slot.")
+    upgradeRanks:SetScript("OnClick", function()
+        local count = Entries.UpgradeAbilityRanks()
+        local message = count == 0 and "No selected abilities have a clear higher-rank match."
+            or ("Upgraded %d %s to the highest learned rank."):format(count, count == 1 and "ability" or "abilities")
+        print("|cFF00FF00EmotePanel:|r " .. message)
+    end)
     for index, tab in ipairs({
         {"spell", "Abilities", "Choose learned spells for the Actions wheel."},
-        {"item", "Items", "Choose carried or equipped items for the Actions wheel."},
+        {"item", "Items", "Choose usable items and equipment from your bags or character."},
         {"macro", "Macros", "Choose saved account or character macros for the Actions wheel."},
         {"mount", "Mounts", "Add collected mounts. Use them outside combat."},
         {"companion", "Companion Pets", "Add pets from your Pet Journal. Summon or dismiss them outside combat.", 115},
@@ -133,7 +144,10 @@ function ActionPicker.Create(mainPanel)
         button:SetSize(width or 76, 25)
         button:SetDisabledFontObject(GameFontDisable)
         Widgets.AddSettingsTooltip(button, label, tooltip)
-        if index > 1 then button:SetPoint("LEFT", tabs[index - 1].button, "RIGHT", 6, 0) end
+        if index > 1 then
+            button:SetPoint("LEFT", tabs[index - 1].button, "RIGHT", 6, 0)
+            button.settingsFocusFromAbove = tabs[1].button
+        end
         button:SetScript("OnClick", function() SelectSource(index) end)
         tabs[#tabs + 1] = { kind = kind, button = button }
     end
@@ -150,8 +164,9 @@ function ActionPicker.Create(mainPanel)
         local showRanks = self.kind == "spell"
         highestRank:SetShown(showRanks)
         highestRankLabel:SetShown(showRanks)
+        upgradeRanks:SetShown(showRanks)
         highestRank:SetChecked(EmotePanelSavedVars.highestSpellRankOnly ~= false)
-        local anchor = showRanks and highestRank or automaticCheck
+        local anchor = showRanks and upgradeRanks or automaticCheck
         if headerAnchor ~= anchor then
             headerAnchor = anchor
             tabs[1].button:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -12)

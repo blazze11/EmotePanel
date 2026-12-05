@@ -14,8 +14,6 @@ local RADIAL_ICON_BOUNDS = {
     ["gamepad-radial-icon-targeting-up-c60"] = { 1489, 1698, 870, 1083 },
     ["gamepad-radial-icon-professions-c60"] = { 1482, 1692, 658, 864 },
 }
-local PANEL_ATLAS = "gamepad-footer-slot-bg"
-local PANEL_BORDER_ATLAS = "gamepad-footer-slot-frameneutral"
 local FOCUS_ATLAS = "gamepad-footer-slot-framefocused"
 local GLYPH_SIZE = 32
 local GLYPH_STYLES = {
@@ -90,6 +88,12 @@ local function GetIconPath(icon)
     return ICON_PATH .. icon
 end
 
+local function UsesCategoryIconSheet(icon)
+    if type(icon) ~= "string" then return false end
+    local atlas = icon:match("^atlas:(.+)$")
+    return RADIAL_ICON_BOUNDS[atlas] ~= nil or atlas == "transmog-icon-favorite-2x" or atlas == "transmog-icon-favorite"
+end
+
 local function SetIconTexture(texture, icon, crop)
     -- Wheel slots and picker cells are reused across both atlases and loose icons.
     texture:SetTexture(nil)
@@ -100,17 +104,17 @@ local function SetIconTexture(texture, icon, crop)
             local left, right, top, bottom = unpack(bounds)
             local size = RADIAL_ICON_SHEET_SIZE
             texture:SetTexCoord(left / size, right / size, top / size, bottom / size)
-            return
+            return true
         end
         texture:SetAtlas(atlas, false, nil, true)
-        if texture:GetAtlas() then return end
+        if texture:GetAtlas() then return true end
         if atlas == "ui-eventpoi-horn-big-2x" and texture:SetTexture("Interface\\Minimap\\UIEventPOIIcons2x") then
             texture:SetTexCoord(1 / 256, 65 / 256, 67 / 256, 131 / 256)
-            return
+            return true
         end
         if atlas == "transmog-icon-favorite-2x" then
             texture:SetAtlas("transmog-icon-favorite", false, nil, true)
-            if texture:GetAtlas() then return end
+            if texture:GetAtlas() then return true end
         end
         icon = ICON_PATH .. "INV_Misc_QuestionMark"
     elseif icon and texture:SetTexture(icon) then
@@ -119,7 +123,7 @@ local function SetIconTexture(texture, icon, crop)
         else
             texture:SetTexCoord(0, 1, 0, 1)
         end
-        return
+        return true
     else
         icon = ICON_PATH .. "INV_Misc_QuestionMark"
     end
@@ -131,11 +135,6 @@ local function AddAtlas(parent, atlas, layer)
     local texture = parent:CreateTexture(nil, layer or "BACKGROUND")
     texture:SetAtlas(atlas)
     return texture
-end
-
-local function SkinPanel(frame)
-    AddAtlas(frame, PANEL_ATLAS):SetAllPoints()
-    AddAtlas(frame, PANEL_BORDER_ATLAS, "BORDER"):SetAllPoints()
 end
 
 local function SetChatPortrait(frame)
@@ -369,7 +368,7 @@ Widgets.GetGlyphStyle = GetGlyphStyle
 Widgets.GetStyleAtlas = GetStyleAtlas
 Widgets.SetGlyphPrompt = SetGlyphPrompt
 Widgets.SetIconTexture = SetIconTexture
-Widgets.SkinPanel = SkinPanel
+Widgets.UsesCategoryIconSheet = UsesCategoryIconSheet
 Widgets.SetChatPortrait = SetChatPortrait
 Widgets.GetIconPath = GetIconPath
 Widgets.RefreshGlyphPrompts = RefreshGlyphPrompts

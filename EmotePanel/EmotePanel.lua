@@ -24,6 +24,8 @@ local collectionEvents = {
     TOYS_UPDATED = "toy",
 }
 local collectionsDirty
+local eventFrame
+local worldDataLoaded
 local Input = ns.Input
 local CombatWheel = ns.CombatWheel
 local SettingsUI = ns.SettingsUI
@@ -33,11 +35,19 @@ ns.version = C_AddOns.GetAddOnMetadata(AddonName, "Version") or "Unknown"
 ns.SECTOR_COUNT = 8
 local LAUNCHER_ICON = "gamepad-radial-icon-chat"
 
+local function ReadPlayerClass()
+    if EmotePanel.playerClass then return end
+    local class = UnitClassBase("player")
+    if issecretvalue(class) or not class or class == "" then return end
+    EmotePanel.playerClass = class
+    EmotePanel.supportsPetWheel = class == "HUNTER" or class == "WARLOCK"
+    return true
+end
+
 function EmotePanel:Initialize()
     Entries.InitializeSavedEntries()
     Input.InitializeRepeatTiming()
-    local class = UnitClassBase("player")
-    self.supportsPetWheel = not issecretvalue(class) and (class == "HUNTER" or class == "WARLOCK")
+    ReadPlayerClass()
     Pages.Initialize()
     self:InitializeWheel()
     ns.Profiles.InitializeWhenReady()
@@ -134,6 +144,11 @@ local function HandleSlashCommand(msg)
         option = option:lower()
         if option == "on" or option == "off" then
             EmotePanel.combatDebug = option == "on"
+            if EmotePanel.combatDebug then
+                eventFrame:RegisterEvent("UI_ERROR_MESSAGE")
+            else
+                eventFrame:UnregisterEvent("UI_ERROR_MESSAGE")
+            end
         elseif option ~= "" then
             Widgets.ShowError("Use /ep debug for status, /ep debug on to start, or /ep debug off to stop.")
             return
@@ -190,7 +205,28 @@ SLASH_EMOTEPANEL1 = "/emotepanel"
 SLASH_EMOTEPANEL2 = "/ep"
 SlashCmdList["EMOTEPANEL"] = HandleSlashCommand
 
+local function RegisterPetEvents(frame)
+    frame:RegisterEvent("PET_STABLE_SHOW")
+    frame:RegisterEvent("PET_STABLE_UPDATE")
+    frame:RegisterEvent("PET_BAR_UPDATE")
+    frame:RegisterEvent("PET_ORDER_MOVE_TO_PENDING_CHANGED")
+    frame:RegisterEvent("PET_BAR_UPDATE_COOLDOWN")
+    frame:RegisterEvent("PET_BAR_UPDATE_USABLE")
+    frame:RegisterEvent("PET_UI_UPDATE")
+    frame:RegisterEvent("UPDATE_VEHICLE_ACTIONBAR")
+    frame:RegisterUnitEvent("UNIT_PET", "player")
+    frame:RegisterUnitEvent("UNIT_FLAGS", "pet")
+end
+
+local function RestoreLatePetSupport(frame)
+    if not ReadPlayerClass() or not EmotePanel.supportsPetWheel then return end
+    RegisterPetEvents(frame)
+    EmotePanel.optionsPanel:EnablePetWheel()
+    return true
+end
+
 local function InitializeAddon(eventFrame)
+    eventFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
     EmotePanel:Initialize()
     EmotePanel.optionsPanel = SettingsUI.CreateInterfaceOptions()
     CreateMinimapButton()
@@ -233,18 +269,7 @@ local function InitializeAddon(eventFrame)
     eventFrame:RegisterEvent("CVAR_UPDATE")
     eventFrame:RegisterEvent("ADDON_ACTION_BLOCKED")
     eventFrame:RegisterEvent("ADDON_ACTION_FORBIDDEN")
-    if EmotePanel.supportsPetWheel then
-        eventFrame:RegisterEvent("PET_STABLE_SHOW")
-        eventFrame:RegisterEvent("PET_STABLE_UPDATE")
-        eventFrame:RegisterEvent("PET_BAR_UPDATE")
-        eventFrame:RegisterEvent("PET_ORDER_MOVE_TO_PENDING_CHANGED")
-        eventFrame:RegisterEvent("PET_BAR_UPDATE_COOLDOWN")
-        eventFrame:RegisterEvent("PET_BAR_UPDATE_USABLE")
-        eventFrame:RegisterEvent("PET_UI_UPDATE")
-        eventFrame:RegisterEvent("UPDATE_VEHICLE_ACTIONBAR")
-        eventFrame:RegisterEvent("UNIT_PET")
-        eventFrame:RegisterEvent("UNIT_FLAGS")
-    end
+    if EmotePanel.supportsPetWheel then RegisterPetEvents(eventFrame) end
     if not InCombatLockdown() then EmotePanel:SetupGamepad() end
 
     print(("|cFF00FF00EmotePanel v%s|r loaded. Type |cFFFFFF00/ep help|r for help or |cFFFFFF00/ep new|r for release notes."):format(ns.version))
@@ -256,11 +281,18 @@ local function OnEvent(self, event, ...)
         ns.Profiles.SaveActive()
     elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
         CombatWheel.ReportRestriction(event, ...)
+    elseif event == "ITEM_DATA_LOAD_RESULT" then
+        Entries.OnActionItemDataLoad(...)
+    elseif event == "UI_ERROR_MESSAGE" then
+        if InCombatLockdown() then EmotePanel:CombatDebug("WoW error", ...) end
     elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
         if event == "PLAYER_REGEN_DISABLED" then
             local confirmation = Widgets.GetConfirmation()
             if confirmation then StaticPopup_Hide(confirmation.which) end
             SettingsUI.SuspendForCombat()
+        elseif RestoreLatePetSupport(self) then
+            Entries.ReadPetActions()
+            EmotePanel:RefreshEntryPages()
         end
         Input.HandleCombatTransition(event)
         if event == "PLAYER_REGEN_ENABLED" then
@@ -274,7 +306,6 @@ local function OnEvent(self, event, ...)
             SettingsUI.RestoreAfterCombat()
         end
     elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
-        if EmotePanelSavedVars.followCursorCenter then EmotePanel:LoadPosition() end
         local settings = EmotePanel.settingsWindow
         if settings:IsShown() then settings:FitToScreen() end
         Wheel.HandleDisplayChanged()
@@ -300,10 +331,11 @@ local function OnEvent(self, event, ...)
         Pages.HandleCarriedItemsChanged()
         if event == "BAG_UPDATE_DELAYED" then Pages.HandleAutomaticActionsChanged() end
     elseif event == "SPELL_TEXT_UPDATE" then
+        EmotePanel:RefreshSelectedSpellName(...)
         ActionPicker.Refresh("spell")
         SettingsUI.RefreshEntryList()
     elseif event == "SPELL_UPDATE_ICON" or event == "PET_STABLE_UPDATE" or event == "PET_STABLE_SHOW" then
-        if EmotePanel.frame:IsShown() then EmotePanel:RefreshSpellIcons() end
+        if EmotePanel.frame:IsShown() then EmotePanel:RefreshSpellAppearance() end
         ActionPicker.Refresh("spell")
         SettingsUI.RefreshEntryList()
     elseif event == "SPELLS_CHANGED" then
@@ -315,8 +347,7 @@ local function OnEvent(self, event, ...)
         or event == "UPDATE_EXTRA_ACTIONBAR" or event == "ACTIONBAR_SLOT_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then
         Pages.HandleAutomaticActionsChanged()
     elseif event == "PET_BAR_UPDATE" or event == "PET_UI_UPDATE" or event == "UPDATE_VEHICLE_ACTIONBAR"
-        or event == "PET_ORDER_MOVE_TO_PENDING_CHANGED"
-        or (event == "UNIT_PET" and ... == "player") or (event == "UNIT_FLAGS" and ... == "pet") then
+        or event == "PET_ORDER_MOVE_TO_PENDING_CHANGED" or event == "UNIT_PET" or event == "UNIT_FLAGS" then
         Pages.HandlePetActionsChanged()
     elseif event == "PET_BAR_UPDATE_USABLE" then
         if EmotePanel.frame:IsShown() and Pages.currentPage.mode == "pet" then EmotePanel:RefreshActionAvailability() end
@@ -326,21 +357,21 @@ local function OnEvent(self, event, ...)
         Wheel.HandleSpellcast(event, ...)
     elseif event == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" or event == "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" then
         if EmotePanel.frame:IsShown() then EmotePanel:RefreshSpellFeedback() end
-    elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" or event == "SPELL_UPDATE_USES"
-        or event == "BAG_UPDATE_COOLDOWN" or event == "ACTIONBAR_UPDATE_STATE"
-        or event == "MODIFIER_STATE_CHANGED" or event == "PLAYER_TARGET_CHANGED" or event == "PET_BAR_UPDATE_COOLDOWN" then
+    elseif event == "PLAYER_TARGET_CHANGED" then
         if EmotePanel.frame:IsShown() then
-            EmotePanel:RefreshActionCooldowns()
-            if event == "PLAYER_TARGET_CHANGED" then
-                if Pages.currentPage.category == "interactions" or Pages.currentPage.mode == "favorites" then
-                    EmotePanel:RefreshWheel()
-                end
+            if Pages.currentPage.category == "interactions" or Pages.currentPage.mode == "favorites" then
+                EmotePanel:RefreshWheel()
+            else
                 EmotePanel:RefreshCombatAppearance()
-                EmotePanel:RefreshSelectedActionFeedback()
+                EmotePanel:RefreshActionCooldowns()
                 EmotePanel:RefreshActionAvailability()
                 EmotePanel:RefreshGamepadHint()
             end
         end
+    elseif event == "SPELL_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_CHARGES" or event == "SPELL_UPDATE_USES"
+        or event == "BAG_UPDATE_COOLDOWN" or event == "ACTIONBAR_UPDATE_STATE" or event == "MODIFIER_STATE_CHANGED"
+        or (event == "PET_BAR_UPDATE_COOLDOWN" and Pages.currentPage.mode == "pet") then
+        if EmotePanel.frame:IsShown() then Wheel.QueueActionCooldownRefresh() end
     elseif collectionEvents[event] then
         if InCombatLockdown() or EmotePanel.combatView then
             collectionsDirty = true
@@ -352,9 +383,15 @@ local function OnEvent(self, event, ...)
     elseif event == "UPDATE_MACROS" then
         Entries.HandleMacrosChanged()
     elseif event == "GROUP_ROSTER_UPDATE" or event == "PARTY_LEADER_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
-        if event == "PLAYER_ENTERING_WORLD" and not Entries.HasCharacter() then
+        if event == "PLAYER_ENTERING_WORLD" and (RestoreLatePetSupport(self) or not worldDataLoaded) then
+            -- The character can be identifiable before inventory and action data are ready.
             Entries.ReadActions()
+            Entries.ReadPetActions()
+            Entries.ReadProfessions()
             EmotePanel:RefreshEntryPages()
+            SettingsUI.RefreshEntryList()
+            ActionPicker.Refresh()
+            worldDataLoaded = Entries.HasCharacter()
         end
         EmotePanel:RefreshGroupEntries()
         if EmotePanel.frame:IsShown() and (Pages.currentPage.category == "interactions" or Pages.currentPage.mode == "favorites") then
@@ -381,6 +418,6 @@ local function OnEvent(self, event, ...)
 end
 
 -- Create and setup event frame
-local eventFrame = CreateFrame("Frame")
+eventFrame = CreateFrame("Frame")
 eventFrame:SetScript("OnEvent", OnEvent)
 eventFrame:RegisterEvent("ADDON_LOADED")

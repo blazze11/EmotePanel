@@ -1,4 +1,4 @@
-# EmotePanel 0.25.0 (development)
+# EmotePanel 0.27.0 (development)
 
 For WoW: Forever 1.60.1 (interface 16001). Type `/ep setup` outside combat and
 press a key or controller button to assign your primary **Wheel Keybind**.
@@ -10,8 +10,10 @@ the next time the addon loads outside combat.
 
 The main wheel and Pet Wheel briefly fade in and out. Closing releases wheel
 input immediately while the artwork fades.
-Selection changes immediately. Paging briefly fades in the new icons and
-title while the new page is already active. Both wheels use WoW's radial
+Selection changes immediately. Pressing an action sends a short pulse in the
+segment's highlight color around its icon ring. On the regular wheel, the
+ring follows your selection while you hold A/Cross. Paging briefly fades in
+the new icons and title while the new page is already active. Both wheels use WoW's radial
 menu sounds when opening, closing, changing selection, or paging. **Wheel sounds**
 on the **Customization** tab in `/ep config` is on by default and takes effect immediately.
 D-pad steps use the paging sound. The cues follow WoW's Sound Effects volume.
@@ -82,7 +84,7 @@ available. Individual emotes keep distinct WoW icons because Blizzard's
 emote wheel uses one shared icon. The selected entry's name appears between
 the wheel and footer. Emotes, Say Chat, and Party Chat follow WoW’s chat
 colors. Favorites are gold, Voiced Emotes are rose, Commands are purple,
-Game Panels are teal, Target Markers are red, Player Interactions are
+Game Panels are teal, the Target Marker shortcut is red, Player Interactions are
 olive green, and Professions are amber. Actions use blue for spells, bright green for
 items, magenta for macros, and yellow-green for the extra action button.
 Custom icons follow their entry
@@ -100,7 +102,9 @@ and in the flat layout. **Backpack** toggles all bags from
 the combat wheel open. A rejected emote shows a message.
 
 **Commands** starts with **Backpack**. Open **Target Marker**
-from Categories or Commands. Highlight one of the eight marks and press
+from Categories or Commands. Each icon ring and highlight matches its mark's
+WoW color. **Tint wheel segments** also shows those colors on unselected
+segments by default. Highlight one of the eight marks and press
 **A/Cross** or left-click to mark your target. Press **Y/Triangle** to put
 the highlighted mark on your own character.
 Press **X/Square** or click the **Clear Mark** icon in the center to clear
@@ -114,6 +118,8 @@ If you have a custom Commands order, **Reset Order** in
 
 Enable **Ping System** in Categories or page to it in the Favorites-first
 layout. Highlight Attack, Warning, On My Way, Assist, Look, or Threat.
+Each ping's icon ring, highlight, and press pulse match its icon color. With
+**Tint wheel segments** on, the unselected segments pick up these colors too.
 Press **A/Cross** or left-click to ping your current target. Press **Y/Triangle**
 or middle-click to ping yourself. **B/Circle** or right-clicking the center
 closes the wheel.
@@ -132,9 +138,9 @@ when either controller setting changes.
 Blocked actions and command errors use WoW's red on-screen error text.
 When a matching WoW error has a sound or voice cue, the native error
 display plays it.
-The wheel handles its own controller navigation. Its controls are excluded
-from ConsolePort's interface cursor. Opening the wheel suspends an active
-ConsolePort cursor, including one you opened manually.
+The wheel shows its own controller prompts and handles controller navigation.
+Its controls are excluded from ConsolePort's interface cursor. Opening the
+wheel suspends an active ConsolePort cursor, including one you opened manually.
 
 **Lock movement stick** is on by default in `/ep config`. It blocks
 movement while either wheel is open and until you center the stick after
@@ -142,15 +148,22 @@ closing it. With the lock off, the stick can move your character while
 you use the wheel. That movement can interrupt casts or channels.
 
 Combat uses the wheel layout and saved macro text loaded before the fight.
-Changes take effect after combat. If an item runs out mid-fight, its icon
-disappears and the surrounding sectors keep their positions until combat ends.
-WoW still applies the usual combat rules to each action.
+If an item runs out mid-fight, its icon disappears and the surrounding
+sectors keep their positions until combat ends. Use **Combat glow** under
+**Customization → Display and feedback** to choose **Red** (the default) or
+**Class color** for both wheels. The glow fades as the wheel switches to its live layout,
+preserving the open page and selection where possible. Press again if an action
+was held during the transition. You can select your mount as soon as WoW allows mounting.
+At startup, EmotePanel requests item data for selected bag and equipped items
+as soon as it sees them.
 
 To diagnose a wheel input problem, enter **`/ep debug on`** and reproduce it
-using the wheel keybind. In chat, **EmotePanel debug** groups lines under
-labels such as **Input**, **Wheel**, **Secure click**, and **Emote**. The **Input** lines include regular wheel category presses and controller activation.
-A secure click entry includes the action type, page, sector, and whether
-the movement stick was held. WoW still decides whether the action succeeds.
+using the wheel keybind. Capture the **Input**, **Secure click**, and **WoW error**
+lines. **Input** includes combat releases the wheel ignored or canceled.
+**Secure click** records the action prepared for WoW, its page and sector,
+and the input used. For items it also records the item ID and whether its data
+was cached before and after the click. **WoW error** captures the client's combat
+error text.
 Use **`/ep debug off`** to stop logging or **`/ep debug`** to check its
 status. Logging resets on reload.
 
@@ -193,6 +206,8 @@ its section.
 The order is saved account-wide and used in both layouts. Each page fills
 clockwise from 12 o'clock. **Reset Order** restores the category's default
 order. Newly added entries follow the saved order.
+**Reset All Entry Overrides**, above the entry list, restores the original
+icons, names, and text on the active profile's wheel entries.
 
 Uncheck an entry to hide it from its category and from Favorites.
 The wheel fills the gap. Rechecking the entry restores its place in the order,
@@ -203,21 +218,33 @@ no visible entries.
 **Actions** holds spells, items, saved macros, mounts, companion pets, and toys. Open `/ep actions` or use
 **Choose Actions** below the section dropdown in Entries. Click a source tab
 or use **D-pad left/right** from anywhere on the Actions tab to switch sources.
+Moving down to the source buttons starts on **Abilities**.
 Under **Abilities**, **Highest learned rank only** is on by default.
 Uncheck it to see lower ranks.
 Ranks already on the wheel can still be managed from **Entries → Actions**.
+Choose **Upgrade to Highest Ranks** below the rank filter to replace selected
+lower ranks after learning new ones. With a controller, move down to the
+button and press **A/Cross**. The upgrade keeps wheel order, Favorites, and
+icon overrides. If the highest rank is already selected, it keeps its
+position and its existing override takes precedence.
 Select a row to add it. Select a checked row again to remove it from
 the wheel and from the Actions section in Entries. Spell and item
 selections are saved for the current character. Call Pet follows the current
-pet icon after a stable swap unless you chose a custom icon.
+pet's name and icon after a stable swap. A custom icon takes precedence.
 
 **Mounts** and **Companion Pets** list collected entries and work outside combat.
 Use a companion pet again to dismiss it. **Toy Box** lists your collected toys
 under the current in-game Toy Box filters. Selected toys stay on the wheel when you
 change those filters. To use a toy in combat, open the wheel with its assigned keybind.
 
-With ConsolePort installed, open **Options** on a usable bag item or an
-active spell in the spellbook. Choose **Add to EmotePanel Actions** or
+Under **Actions → Items**, you can add gear from your bags or your equipped
+slots. Select a piece on the wheel to equip it in the slot WoW chooses. If
+it is already equipped and has a **Use** effect, selecting it activates that
+effect. WoW applies its usual gear swap restrictions, including in combat.
+
+With ConsolePort installed, open **Options** on a usable item or piece of
+gear in your bags, or on an active spell in the spellbook.
+Choose **Add to EmotePanel Actions** or
 **Remove from EmotePanel Actions**. The menu uses the same item and spell
 selection rules as the Actions picker.
 
@@ -253,14 +280,13 @@ A pet without a matching prepared layout uses native pet-bar slots until
 combat ends.
 
 Press **A / Cross** or left-click to issue a command. Abilities that support
-autocast show a soft gold ring when enabled. Active pet commands and
-stances show a soft green ring. The **Attack** ring pulses while the pet is
+autocast show a gently pulsing amber ring when enabled. Active pet commands
+and stances pulse green. The **Attack** ring pulses faster while the pet is
 attacking. **Move To** displays **Choose a destination** while you pick
 a spot. Unavailable actions dim, and the selected entry reports when it
 is out of range, on cooldown, or currently unavailable.
 The controller prompt shows **X Activate** when autocast is off and
 **X Disable** when it is on. Right-click the ability to toggle autocast.
-The Pet selector lights up the segment, leaving the icon ring for status.
 The segment is violet by default, green for active commands and stances,
 gold for autocast on, and blue for autocast off.
 The combat wheel uses the pet's autocast abilities prepared before the
@@ -293,7 +319,8 @@ use amber, and active pet commands and stances use green. The line is
 blank when there is no status to show.
 Items show the carried quantity and spells show WoW's charge or use count
 in the lower-right of the icon. Macros use the count, cooldown, and range
-of the spell or item WoW reports.
+of the spell or item WoW reports. When cooldown or charge events arrive
+together, the wheel draws their latest state on the next frame.
 Countdown numbers are on by default. Use **Show action cooldowns** under
 **Customization** in `/ep config` to hide the numbers. The setting is saved account-wide.
 
@@ -346,15 +373,28 @@ in the active profile, including its custom entries, Favorites, and Actions.
 Confirm outside combat. General opens after the reset. Other profiles and
 WoW keybinds are kept.
 
-Under **Customization**, **Display and feedback** groups the keybind legend,
-cooldown numbers, tooltips, and wheel sounds. When **Show keybind legend**
+**Tint wheel segments** is on by default. Find it under
+**Customization → Display and feedback** to control the tint on unselected
+segments and their icon rings. Adjust
+**Tint strength** beside the toggle by dragging it or by focusing it and
+pressing D-pad Left/Right. This applies to the main wheel, its sub-wheels,
+and the Pet Wheel. The slider defaults to **50%** (25% opacity) and tops
+out at **100%** (50% segment opacity). Ordinary idle rings start at bronze and
+blend up to 25% toward the highlight color at **100%**. Target marker and ping
+rings use their icon colors, and active pet status rings pulse in their own colors.
+Both settings save with your active profile.
+
+When **Show keybind legend**
 is off, press **View / Select** to fade the legend in, and press it again to
 fade it out. Turn off **Show legend hint** to hide the small prompt. The
 shortcut stays active and takes priority over quick removal while the
 legend is set to toggle. You can remove actions from the Actions tab.
 If View / Select is your wheel opener, it keeps opening and closing the wheel.
-**Wheel position**
-has two sliders that show your current position from **0%** to **100%**.
+Under **Wheel size and position**, **Wheel Scale** resizes both wheels from
+**75%** to **150%** in **5%** steps. The default is **100%**. The setting saves
+with your active profile. Enlargement is limited by available screen space.
+
+The position sliders show your current position from **0%** to **100%**.
 **50%** is centered. Higher X values move the wheel right, and higher Y
 values move it up. Drag the slider or click its arrows to adjust it by
 one percentage point at a time. Changes save immediately.
@@ -363,8 +403,7 @@ Dragging the wheel also saves its position and updates both sliders.
 cursor and targeting position. It starts enabled on fresh installs, and
 existing installs keep their current selection. Horizontal positioning still
 works. Turn the option off to return to your saved vertical position.
-**Reset Position** clears the manual offsets and enables **Cursor Center Position**. **Reset All Entry Overrides**
-restores the original icons, names, and text for wheel entries.
+**Reset Position** clears the manual offsets and enables **Cursor Center Position**.
 
 Open **Customize Entry** from the wheel, or focus an entry in settings and
 press **Y/Triangle**. You can also right-click the row. In **Actions**,
@@ -444,7 +483,7 @@ The Category Wheel and its entries use built-in WoW artwork. You can change an e
 
 Party messages require a group. **Ready?** sends a party message, and
 the **Ready Check** command starts WoW's ready check for a group leader
-or assistant.
+or assistant whose role is available to the addon.
 
 **Leave Group** appears under **Player Interactions** while you are in a
 party or raid. It works without a selected target. Enable **Automatic quest items and abilities** to also
@@ -457,6 +496,7 @@ to apply the new default if you already have a custom order.
 **Player Interactions** groups Inspect, View Talents, Add Friend, Follow,
 Trade, Duel, and a shared Invite shortcut. Target another player first.
 The shortcut changes to **Request to Join** or **Suggest Invite** according to WoW's group rules.
+Name-based shortcuts require WoW to make the target's name available.
 It is hidden when the target is already in your party or raid.
 **Remove from Group** appears in slot eight when you can directly remove the
 targeted party or raid member outside combat. The confirmation names the
@@ -550,7 +590,7 @@ keeping other profiles and your WoW keybinds. Both actions are available outside
 | `/ep`, `/emotepanel` | Open or close EmotePanel settings. |
 | `/ep config` | Open settings on the General tab. |
 | `/ep setup` | Open the primary wheel keybind dialog outside combat. |
-| `/ep list` | Reorder Favorites and manage wheel entries. |
+| `/ep list` | Reorder Favorites, manage wheel entries, and reset entry overrides. |
 | `/ep actions` | Choose entries for the Actions wheel. |
 | `/ep profiles` | Switch profiles, review pending wheel keys, Save As, delete, import, or export. |
 | `/ep categories` | Customize and reorder Category Wheel shortcuts. |
@@ -570,7 +610,8 @@ slash commands are blue. Click **Previous Page** or **Next Page**, or press
 Select **New** in Settings or type `/ep new` to read the in-game changelog.
 It opens at the latest release. Use the same page controls to browse older versions.
 Settings and Help open outside combat. If combat closes Settings, it reopens
-on the same tab when combat ends. Debugging is available during combat.
+on the same tab once combat ends and the wheel is closed. Debugging is
+available during combat.
 Reload the UI after installing.
 
 ## Source layout
@@ -578,7 +619,10 @@ Reload the UI after installing.
 `EmotePanel.lua` creates the private addon namespace, registers the public
 callbacks and slash commands, and routes events. The TOC loads the modules
 before EmotePanel's `ADDON_LOADED` event initializes saved data and live pages,
-creates the wheel and settings frames, and sets up input outside combat.
+creates the wheel and settings frames, and sets up input outside combat. The
+first world-entry event refreshes macros, inventory, professions, and pet actions.
+If the player class arrives late, Hunters and Warlocks get their Pet Wheel
+controls once it is readable. The combat wheel waits for an active WoW binding set.
 
 | Files | Responsibility |
 | --- | --- |
@@ -587,6 +631,7 @@ creates the wheel and settings frames, and sets up input outside combat.
 | `Wheel.lua`, `Widgets.lua` | Wheel rendering, action feedback, tooltips, and reusable UI controls. |
 | `Input.lua`, `Bindings.lua` | Regular mouse and controller input, movement capture, binding lookup, and migration in the active WoW binding set. |
 | `CombatWheel.lua` | Restricted handlers and the combat snapshot of page links and action attributes. |
+| `Profiles.lua` | Character profile selection, legacy migration, and saving once character identity and bindings are available. |
 | `Settings.lua`, `EntryEditor.lua`, `ActionPicker.lua` | Settings pages, entry and icon editing, and selection of spells, items, and macros. |
 
 The regular wheel uses the live navigation model. The combat wheel copies its
@@ -597,7 +642,6 @@ read current status for the native slots already in the snapshot.
 
 The Lua 5.1 mocks pass for both layouts, mouse and controller input,
 protected dispatch, combat transitions, binding migration, and saved settings
-across reloads. The user reported finding no issues while trying the 0.23.1
-development build in WoW Forever.
+across reloads.
 
 From the standalone repository root, run `python3 tests/test_emote_panel.py` with Lupa's Lua 5.1 runtime.
