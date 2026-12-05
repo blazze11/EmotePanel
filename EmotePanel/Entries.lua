@@ -117,12 +117,26 @@ local function OtherPlayerTargetWarning(data)
     end
 end
 
+local function GetTargetPlayerName()
+    local name, surname = UnitName("target")
+    if issecretvalue(name) or issecretvalue(surname) or not name or name == "" then return end
+    if surname and surname ~= "" then
+        return name .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. surname
+    end
+    return name
+end
+
 local function RunOnTargetPlayer(action)
     if not HasOtherPlayerTarget() then return end
-    local name = GetUnitName("target", true)
-    if not issecretvalue(name) and name and name ~= "" then
-        action(name)
-    end
+    local name = GetTargetPlayerName()
+    if name then action(name) end
+end
+
+local function CanLeadGroupActions()
+    local leader, assistant = UnitIsGroupLeader("player"), UnitIsGroupAssistant("player")
+    local leaderSecret, assistantSecret = issecretvalue(leader), issecretvalue(assistant)
+    if (not leaderSecret and leader) or (not assistantSecret and assistant) then return true end
+    if not leaderSecret and not assistantSecret then return false end
 end
 
 local function IsTargetInOwnGroup()
@@ -149,8 +163,8 @@ local function GetRemovablePlayer()
         if issecretvalue(assistant) or issecretvalue(targetLeader) or issecretvalue(targetAssistant)
             or not assistant or targetLeader or targetAssistant then return end
     end
-    local name, guid = GetUnitName("target", true), UnitGUID("target")
-    if not issecretvalue(name) and not issecretvalue(guid) and name and name ~= "" and guid then return name, guid end
+    local name, guid = GetTargetPlayerName(), UnitGUID("target")
+    if name and not issecretvalue(guid) and guid then return name, guid end
 end
 
 local function CanRemoveTarget()
@@ -175,10 +189,13 @@ local function GetTargetInviteType()
     if IsTargetInOwnGroup() ~= false then return end
     local canCooperate = UnitCanCooperate("player", "target")
     if issecretvalue(canCooperate) or not canCooperate then return end
-    if not IsInGroup() then
-        local grouped = UnitInAnyGroup("target", LE_PARTY_CATEGORY_HOME)
-        if not issecretvalue(grouped) and grouped then return "REQUEST_INVITE" end
+    if IsInGroup() then
+        local canLead = CanLeadGroupActions()
+        if canLead ~= nil then return canLead and "INVITE" or "SUGGEST_INVITE" end
+        return
     end
+    local grouped = UnitInAnyGroup("target", LE_PARTY_CATEGORY_HOME)
+    if not issecretvalue(grouped) and grouped then return "REQUEST_INVITE" end
     local guid = UnitGUID("target")
     if GetDisplayedInviteType and not issecretvalue(guid) then
         local kind = GetDisplayedInviteType(guid)
@@ -323,7 +340,7 @@ local PANEL_MODES = {
             { name = "Ready Check",     action = "readycheck", actionType = "command", icon = "Interface\\RaidFrame\\ReadyCheck-Ready",
                 preview = "Start a ready check as group leader or assistant",
                 run = function()
-                    if UnitIsGroupLeader("player") or UnitIsGroupAssistant("player") then C_PartyInfo.DoReadyCheck() end
+                    if CanLeadGroupActions() then C_PartyInfo.DoReadyCheck() end
                 end },
             { name = "Who",             action = "who",        actionType = "command", icon = "INV_SideTab_WhoList_c60",
                 outOfCombat = true,
@@ -496,6 +513,7 @@ local customEntryTypes = {
 local actionsByID, actionIDs = {}, {}
 local automaticActions, automaticActionIDs = {}, {}
 local carriedActionItems = {}
+local pendingActionItemData = {}
 local petActions = {}
 local petEntries = {}
 local categoryEntries = {
@@ -760,16 +778,31 @@ local function ReadActions()
     end
 end
 
+local function RequestActionItemData(itemID)
+    if pendingActionItemData[itemID] or C_Item.IsItemDataCachedByID(itemID) then return end
+    pendingActionItemData[itemID] = true
+    C_Item.RequestLoadItemDataByID(itemID)
+end
+
+local function OnActionItemDataLoad(itemID)
+    pendingActionItemData[itemID] = nil
+end
+
+local function IsItemCarried(id)
+    local count = C_Item.GetItemCount(id)
+    if not issecretvalue(count) and count > 0 then return true end
+    local equipped = C_Item.IsEquippedItem(id)
+    return not issecretvalue(equipped) and equipped
+end
+
 local function RefreshCarriedActionItems()
     local changed = false
     for _, data in ipairs(EmotePanelSavedVars.directActions[characterGUID] or {}) do
         if data.actionType == "item" then
             local id = data.actionID
-            local count = C_Item.GetItemCount(id)
-            local available = not issecretvalue(count) and count > 0
-            if not available then
-                local equipped = C_Item.IsEquippedItem(id)
-                available = not issecretvalue(equipped) and equipped
+            local available = IsItemCarried(id)
+            if available and EmotePanelSavedVars.selectedMacros[GetDirectActionKey("item", id)] then
+                RequestActionItemData(id)
             end
             if available ~= carriedActionItems[id] then
                 carriedActionItems[id] = available
@@ -1128,8 +1161,23 @@ local function HasEditableText(data)
 end
 
 local requestedSpellText = {}
+local CALL_PET_SPELL_ID = 883
+local function GetLiveSpellTitle(id)
+    if id ~= CALL_PET_SPELL_ID then return end
+    -- Call Pet exposes the current pet's title in the native tooltip.
+    local tooltip = C_TooltipInfo.GetSpellByID(id, false, false)
+    if issecretvalue(tooltip) or not tooltip then return end
+    local lines = tooltip.lines
+    if issecretvalue(lines) or not lines then return end
+    local title = lines[1]
+    if issecretvalue(title) or not title then return end
+    local text = title.leftText
+    if not issecretvalue(text) and type(text) == "string" and text ~= "" then return text end
+end
+
 local function GetEntryName(mode, index, data)
     if data.actionType == "spell" and not data.automatic then
+        local name = GetLiveSpellTitle(data.actionID) or data.name
         local subtext = data.spellSubName
         if not subtext then
             local id = data.actionID
@@ -1141,8 +1189,9 @@ local function GetEntryName(mode, index, data)
         end
         if not issecretvalue(subtext) and subtext and subtext ~= "" then
             local suffix = " (" .. subtext .. ")"
-            if data.name:sub(-#suffix) ~= suffix then return data.name .. suffix end
+            if name:sub(-#suffix) ~= suffix then return name .. suffix end
         end
+        return name
     end
     return ((mode == "categories" or HasEditableText(data)) and GetCustomButtonName(mode, index)) or data.name
 end
@@ -1177,28 +1226,33 @@ local function GetDirectAction(kind, id, name, icon)
     }
 end
 
-local function GetItemAction(info, includeSelected)
-    if not characterGUID or issecretvalue(info) or not info then return end
-    local id = info.itemID
-    if issecretvalue(id) or not id then return end
+local function GetItemAction(id, icon, includeSelected)
+    if not characterGUID or issecretvalue(id) or not id then return end
     if includeSelected then
         local key = GetDirectActionKey("item", id)
         if not IsEntryHidden("macros", key) then return key, actionsByID[key] end
     end
-    local usable = C_Item.IsUsableItem(id)
-    if not issecretvalue(usable) and usable then
-        return GetDirectAction("item", id, C_Item.GetItemNameByID(id), info.iconFileID)
+    local equippable = C_Item.IsEquippableItem(id)
+    if issecretvalue(equippable) or not equippable then
+        local usable = C_Item.IsUsableItem(id)
+        if issecretvalue(usable) or not usable then return end
     end
+    return GetDirectAction("item", id, C_Item.GetItemNameByID(id), icon)
+end
+
+local function GetBagItemAction(info, includeSelected)
+    if issecretvalue(info) or not info then return end
+    return GetItemAction(info.itemID, info.iconFileID, includeSelected)
 end
 
 local function VisitSpellbookActions(visit, requestedID, checkRanks)
-    local function VisitSpell(id, name, icon, baseID, subName, lowRank)
+    local function VisitSpell(id, name, icon, baseID, subName, lowRank, skillLine)
         if issecretvalue(id) or not id then return end
         if requestedID and requestedID ~= id and (issecretvalue(baseID) or requestedID ~= baseID) then return end
         local key, data = GetDirectAction("spell", id, name, icon)
         if key then
             if not issecretvalue(subName) and subName and subName ~= "" then data.spellSubName = subName end
-            return visit(key, data, lowRank)
+            return visit(key, data, lowRank, skillLine)
         end
     end
     local bank, itemTypes = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType
@@ -1209,7 +1263,7 @@ local function VisitSpellbookActions(visit, requestedID, checkRanks)
                 local info = C_SpellBook.GetSpellBookItemInfo(slot, bank)
                 if info and info.itemType == itemTypes.Spell and not info.isPassive and not info.isOffSpec then
                     local lowRank = checkRanks and C_SpellBook.IsSpellBookItemLowRank(slot, bank)
-                    if VisitSpell(info.spellID, info.name, info.iconID, info.actionID, info.subName, lowRank) then return end
+                    if VisitSpell(info.spellID, info.name, info.iconID, info.actionID, info.subName, lowRank, index) then return end
                 elseif info and info.itemType == itemTypes.Flyout then
                     local _, _, count = GetFlyoutInfo(info.actionID)
                     for flyoutSlot = 1, count or 0 do
@@ -1220,7 +1274,7 @@ local function VisitSpellbookActions(visit, requestedID, checkRanks)
                             if spell then
                                 local memberSlot = checkRanks and C_SpellBook.FindSpellBookSlotForSpell(spellID, true, false)
                                 local lowRank = memberSlot and C_SpellBook.IsSpellBookItemLowRank(memberSlot, bank)
-                                if VisitSpell(spellID, spell.name, spell.iconID, id, nil, lowRank) then return end
+                                if VisitSpell(spellID, spell.name, spell.iconID, id, nil, lowRank, index) then return end
                             end
                         end
                     end
@@ -1228,6 +1282,113 @@ local function VisitSpellbookActions(visit, requestedID, checkRanks)
             end
         end
     end
+end
+
+local function GetAbilityUpgrades(selected)
+    local lower, highest = {}, {}
+    VisitSpellbookActions(function(key, data, lowRank, skillLine)
+        if issecretvalue(lowRank) then return end
+        local family = skillLine .. ":" .. data.name
+        if lowRank == true and selected[key] and actionsByID[key] then
+            if lower[key] == nil then
+                lower[key] = family
+            elseif lower[key] ~= family then
+                lower[key] = false
+            end
+        elseif lowRank == false then
+            local previous = highest[family]
+            if previous == nil then
+                highest[family] = {key = key, data = data}
+            elseif previous and previous.key ~= key then
+                -- A same-name spell can be unrelated. Skip ambiguous matches.
+                highest[family] = false
+            end
+        end
+    end, nil, true)
+    local upgrades, count = {}, 0
+    for key, family in pairs(lower) do
+        local upgrade = family and highest[family]
+        if upgrade and upgrade.key ~= key then
+            upgrades[key] = upgrade
+            count = count + 1
+        end
+    end
+    return upgrades, count
+end
+
+local function UpgradeAbilityRanks()
+    if InCombatLockdown() or not characterGUID then return 0 end
+    local saved = EmotePanelSavedVars
+    local currentActions = saved.directActions[characterGUID]
+    if not currentActions then return 0 end
+    local selected = saved.selectedMacros
+    local upgrades, count = GetAbilityUpgrades(selected)
+    if count == 0 then return 0 end
+    local targets = {}
+    for _, upgrade in pairs(upgrades) do targets[upgrade.key] = upgrade.data end
+    -- Retain the selected highest rank's position, or use the lower rank's position.
+    local function PlacementKey(key)
+        local upgrade = upgrades[key]
+        if upgrade then
+            if not (selected[upgrade.key] and actionsByID[upgrade.key]) then return upgrade.key end
+        elseif not targets[key] or selected[key] then
+            return key
+        end
+    end
+
+    local order = GetOrderedEntryIDs("macros", true)
+    if saved.entryOrder.macros then
+        local updated, seen = {}, {}
+        for _, key in ipairs(order) do
+            local replacement = PlacementKey(key)
+            if replacement and not seen[replacement] then
+                seen[replacement] = true
+                updated[#updated + 1] = replacement
+            end
+        end
+        saved.entryOrder.macros = updated
+    end
+
+    local actions, included = {}, {}
+    for _, data in ipairs(currentActions) do
+        local key = PlacementKey(GetDirectActionKey(data.actionType, data.actionID))
+        if key and (not targets[key] or not included[key]) then
+            included[key] = true
+            actions[#actions + 1] = targets[key] and (actionsByID[key] or targets[key]) or data
+        end
+    end
+    saved.directActions[characterGUID] = actions
+
+    -- Existing highest-rank overrides win. Otherwise use the first upgraded slot.
+    local overrideFields = {"customIcons", "customButtonNames", "customMessages"}
+    for _, key in ipairs(order) do
+        local upgrade = upgrades[key]
+        if upgrade then
+            for _, field in ipairs(overrideFields) do
+                local values = saved[field] and saved[field].macros
+                if values and values[key] ~= nil then
+                    if values[upgrade.key] == nil then values[upgrade.key] = values[key] end
+                    values[key] = nil
+                end
+            end
+        end
+    end
+    for key, upgrade in pairs(upgrades) do
+        selected[key], selected[upgrade.key] = nil, true
+    end
+    for _, favorite in ipairs(favorites) do
+        local upgrade = favorite.mode == "macros" and upgrades[favorite.index]
+        if upgrade then favorite.index = upgrade.key end
+    end
+    local last = EmotePanel.lastAction
+    local remembered = last and last.mode == "macros" and upgrades[last.key]
+    if remembered then last.key = remembered.key end
+    ReadActions()
+    LoadFavorites()
+    EmotePanel:RefreshEntryPages()
+    SettingsUI.RefreshEntryList()
+    ActionPicker.Refresh("spell")
+    return count
 end
 
 local function GetSpellAction(spellID)
@@ -1264,8 +1425,11 @@ local function GetActionChoices(kind)
     elseif characterGUID and kind == "item" then
         for bag = Enum.BagIndex.Backpack, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
             for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                Add(GetItemAction(C_Container.GetContainerItemInfo(bag, slot)))
+                Add(GetBagItemAction(C_Container.GetContainerItemInfo(bag, slot)))
             end
+        end
+        for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
+            Add(GetItemAction(GetInventoryItemID("player", slot), GetInventoryItemTexture("player", slot)))
         end
     elseif characterGUID and kind == "mount" then
         for _, id in ipairs(C_MountJournal.GetMountIDs()) do
@@ -1494,8 +1658,10 @@ end
 Entries.FindFavorite = FindFavorite
 Entries.CLEAR_MARK_ICON = CLEAR_MARK_ICON
 Entries.GetActionChoices = GetActionChoices
-Entries.GetItemAction = GetItemAction
+Entries.GetBagItemAction = GetBagItemAction
+Entries.IsItemCarried = IsItemCarried
 Entries.GetSpellAction = GetSpellAction
+Entries.UpgradeAbilityRanks = UpgradeAbilityRanks
 Entries.GetCustomMessage = GetCustomMessage
 Entries.GetEmoteToken = GetEmoteToken
 Entries.GetCustomEmoteText = GetCustomEmoteText
@@ -1529,6 +1695,8 @@ Entries.ReadActions = ReadActions
 Entries.ReadPetActions = ReadPetActions
 Entries.ReadProfessions = ReadProfessions
 Entries.RefreshCarriedActionItems = RefreshCarriedActionItems
+Entries.RequestActionItemData = RequestActionItemData
+Entries.OnActionItemDataLoad = OnActionItemDataLoad
 Entries.ReadAutomaticActions = ReadAutomaticActions
 Entries.GetWheelActionIDs = GetWheelActionIDs
 Entries.HasExtraAction = HasExtraAction

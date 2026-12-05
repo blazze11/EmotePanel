@@ -12,17 +12,24 @@ local CombatWheel = ns.CombatWheel
 local RANGE_CHECK_INTERVAL = 0.2
 local FADE_IN_DURATION = 0.16
 local FADE_OUT_DURATION = 0.12
+local COMBAT_GLOW_FADE_DURATION = 0.17
 local PAGE_TRANSITION_DURATION = 0.09
 local TEXT_SHADOW_ALPHA = 0.65
 local PREVIEW_ROW_HEIGHT = 18
 local TITLE_Y = -31
 local PANEL_WIDTH, PANEL_HEIGHT = 432, 652
+local DEFAULT_SCALE, MIN_SCALE, MAX_SCALE, SCALE_STEP = 100, 75, 150, 5
 local WHEEL_SIZE = 382
+-- Align the brightest part of the glow with the visible rim inside the wheel atlas.
+local COMBAT_GLOW_SIZE = 396
 local WHEEL_TOP_OFFSET = 54
 local ICON_SLOT_SIZE = 46
+local ICON_SIZE = 38
 local SECTOR_ANGLE = 2 * math.pi / ns.SECTOR_COUNT
 local WHEEL_ATLAS = "gamepad-radial-menu-wheelbg"
 local SELECTION_ATLAS = "gamepad-radial-menu-selected"
+local COMBAT_GLOW_TEXTURE = ("Interface\\AddOns\\%s\\Art\\WheelCombatGlow.tga"):format(AddonName)
+local CLASS_GLOW_TEXTURE = ("Interface\\AddOns\\%s\\Art\\WheelClassGlow.tga"):format(AddonName)
 local SLOT_RING_TEXTURE = ("Interface\\AddOns\\%s\\Art\\WheelIconRing.tga"):format(AddonName)
 local SLOT_IDLE_RING = { 0.48, 0.39, 0.31, 0.78 }
 local SLOT_FOCUS_RING = { 0.72, 0.82, 0.9 }
@@ -410,17 +417,23 @@ function EmotePanel:Select(index, showTooltip, sound, fromController)
     if showTooltip then self:ShowWheelEntryTooltip(index) end
 end
 
+local function CreateWheelIcon(slot)
+    local icon = slot:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(ICON_SIZE, ICON_SIZE)
+    icon:SetPoint("CENTER")
+    icon:AddMaskTexture(slot.iconMask)
+    return icon
+end
+
 local function CreateIconSlot(parent)
     local slot = CreateFrame("Frame", nil, parent)
     slot:SetSize(ICON_SLOT_SIZE, ICON_SLOT_SIZE)
-    local icon = slot:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(38, 38)
-    icon:SetPoint("CENTER")
     local mask = slot:CreateMaskTexture()
     mask:SetAtlas("CircleMask")
-    mask:SetAllPoints(icon)
-    icon:AddMaskTexture(mask)
-    slot.icon = icon
+    mask:SetSize(ICON_SIZE, ICON_SIZE)
+    mask:SetPoint("CENTER")
+    slot.iconMask = mask
+    slot.icon = CreateWheelIcon(slot)
     return slot
 end
 
@@ -451,6 +464,42 @@ local function CreatePressPulse(ring)
     return pulse
 end
 
+local function CreateCombatGlow(display, wheelArt)
+    local glow = display:CreateTexture(nil, "OVERLAY")
+    glow:SetTexture(COMBAT_GLOW_TEXTURE)
+    glow:SetSize(COMBAT_GLOW_SIZE, COMBAT_GLOW_SIZE)
+    glow:SetPoint("CENTER", wheelArt, "CENTER")
+    glow:Hide()
+
+    local fade = glow:CreateAnimationGroup()
+    local alpha = fade:CreateAnimation("Alpha")
+    alpha:SetFromAlpha(1)
+    alpha:SetToAlpha(0)
+    alpha:SetDuration(COMBAT_GLOW_FADE_DURATION)
+    alpha:SetSmoothing("OUT")
+    fade:SetScript("OnFinished", function() glow:Hide() end)
+    glow.fade = fade
+    return glow
+end
+
+local function GetCombatGlowColor()
+    return EmotePanelSavedVars.combatGlowColor == "class" and "class" or "red"
+end
+
+function EmotePanel:ShowCombatGlow()
+    local glow = self.combatGlow
+    local color = GetCombatGlowColor() == "class" and self.playerClass and RAID_CLASS_COLORS[self.playerClass]
+    glow.fade:Stop()
+    if color then
+        glow:SetTexture(CLASS_GLOW_TEXTURE)
+        glow:SetVertexColor(color:GetRGB())
+    else
+        glow:SetTexture(COMBAT_GLOW_TEXTURE)
+        glow:SetVertexColor(1, 1, 1)
+    end
+    glow:Show()
+end
+
 function EmotePanel:CreateWheel()
     local wheel = CreateFrame("Button", nil, self.frame)
     wheel:SetSize(WHEEL_SIZE, WHEEL_SIZE)
@@ -463,6 +512,7 @@ function EmotePanel:CreateWheel()
     display:SetAllPoints(wheel)
     self.wheelArt = Widgets.AddAtlas(display, WHEEL_ATLAS)
     self.wheelArt:SetAllPoints()
+    self.combatGlow = CreateCombatGlow(display, self.wheelArt)
     self.highlight = Widgets.AddAtlas(display, SELECTION_ATLAS, "ARTWORK")
     local clearMark = CreateIconSlot(display)
     clearMark:SetPoint("CENTER")
@@ -486,6 +536,9 @@ function EmotePanel:CreateWheel()
     self.slots = {}
     for index = 1, ns.SECTOR_COUNT do
         local slot = CreateIconSlot(slots)
+        slot.actionIcon = slot.icon
+        slot.categoryIcon = CreateWheelIcon(slot)
+        slot.categoryIcon:Hide()
         local angle = (index - 1) * SECTOR_ANGLE
         local radius = self.highlightRadius
         slot:SetPoint("CENTER", wheel, "CENTER", math.sin(angle) * radius, math.cos(angle) * radius)
@@ -717,7 +770,14 @@ local function UpdateActionCooldown(slot, data, item, spellID)
     return false
 end
 
+local cooldownRefreshPending
+
+function Wheel.QueueActionCooldownRefresh()
+    cooldownRefreshPending = true
+end
+
 function EmotePanel:RefreshActionCooldowns()
+    cooldownRefreshPending = nil
     local shown = self.frame:IsShown()
     local showNumbers = EmotePanelSavedVars.macroCooldowns ~= false
     for index, slot in ipairs(self.slots) do
@@ -945,13 +1005,43 @@ local function SetPetStatusPulse(texture, shown, attacking)
     if not pulse:IsPlaying() then pulse:Play() end
 end
 
-function EmotePanel:RefreshSpellIcons()
+local function SetWheelIcon(texture, icon, category)
+    if texture.assignedIcon == icon then return end
+    if category then
+        -- Request the stock sheets during preparation and keep late loads in step with the wheel.
+        texture:SetBlockingLoadsRequested(Widgets.UsesCategoryIconSheet(icon))
+    end
+    texture.assignedIcon = Widgets.SetIconTexture(texture, icon, true) and icon or nil
+end
+
+function EmotePanel:PrepareCategoryIcons()
+    if not Pages.IsCategoryWheelEnabled() then return end
+    local categories = Entries.GetVisibleEntryIDs("categories")
+    for index, slot in ipairs(self.slots) do
+        local id = categories[index]
+        if id then SetWheelIcon(slot.categoryIcon, Entries.GetEntryIcon("categories", id, Entries.categoryByID[id]), true) end
+    end
+end
+
+function EmotePanel:RefreshSelectedSpellName(spellID)
+    if not self.frame:IsShown() then return end
+    local mode, key, data = Pages.GetSectorEntry(self.selected)
+    if not data or data.actionType ~= "spell" or data.automatic or (spellID and spellID ~= data.actionID) then return end
+    local label = Entries.GetEntryName(mode, key, data)
+    if self.selectionName:GetText() ~= label then
+        self.selectionName:SetText(label)
+        RefreshTextShadow(self.selectionName)
+    end
+end
+
+function EmotePanel:RefreshSpellAppearance()
     for index, slot in ipairs(self.slots) do
         local mode, key, data = Pages.GetSectorEntry(index)
         if data and data.actionType == "spell" and not data.automatic then
-            Widgets.SetIconTexture(slot.icon, Entries.GetEntryIcon(mode, key, data), true)
+            SetWheelIcon(slot.icon, Entries.GetEntryIcon(mode, key, data))
         end
     end
+    self:RefreshSelectedSpellName()
 end
 
 function EmotePanel:RefreshWheel(selection)
@@ -969,12 +1059,21 @@ function EmotePanel:RefreshWheel(selection)
     self:RefreshWheelFooter()
     self.leftPageArrow:SetShown(self.canPageLeft == true)
     self.rightPageArrow:SetShown(self.canPageRight == true)
+    local categoryPage = Pages.currentPage.mode == "categories"
     for index, slot in ipairs(self.slots) do
+        -- Keep category art assigned while Actions and other pages reuse the slots.
+        local icon = categoryPage and slot.categoryIcon or slot.actionIcon
+        if icon ~= slot.icon then
+            slot.icon:Hide()
+            icon:Show()
+            slot.icon = icon
+            slot.outOfRange, slot.usability = nil, nil
+        end
         local mode, entryIndex, data = Pages.GetSectorEntry(index)
         local used = data ~= nil
         slot.markerColor = data and GetMarkerColor(mode, entryIndex, data)
         if data then
-            Widgets.SetIconTexture(slot.icon, Entries.GetEntryIcon(mode, entryIndex, data), true)
+            SetWheelIcon(icon, Entries.GetEntryIcon(mode, entryIndex, data), categoryPage)
             slot.favorite:SetShown(Pages.currentPage.mode ~= "favorites" and Entries.FindFavorite(mode, entryIndex) ~= nil)
             used = not IsCombatItemMissing(data)
         end
@@ -1228,11 +1327,19 @@ local function RoundOffset(value)
     return math.floor(value + 0.5)
 end
 
+local function GetScalePercent()
+    local value = EmotePanelSavedVars.wheelScale
+    if type(value) ~= "number" or value ~= value then return DEFAULT_SCALE end
+    return math.max(MIN_SCALE, math.min(MAX_SCALE, RoundOffset(value / SCALE_STEP) * SCALE_STEP))
+end
+
 function EmotePanel:SavePosition()
     if not EmotePanelSavedVars then EmotePanelSavedVars = {} end
     if not EmotePanelSavedVars.positions then EmotePanelSavedVars.positions = {} end
 
     local point, _, relativePoint, x, y = self.frame:GetPoint()
+    local scale = self.frame:GetScale()
+    x, y = x * scale, y * scale
     local position = {
         point = point,
         relativePoint = relativePoint,
@@ -1248,7 +1355,7 @@ function EmotePanel:SavePosition()
     EmotePanelSavedVars.positions.emotePanel = position
     if position.x ~= x or position.y ~= y then
         self.frame:ClearAllPoints()
-        self.frame:SetPoint(point, UIParent, relativePoint, position.x, position.y)
+        self.frame:SetPoint(point, UIParent, relativePoint, position.x / scale, position.y / scale)
     end
     if self.customizationPanel then self.customizationPanel:refreshPosition() end
     self:SyncCombatWheel(true)
@@ -1259,6 +1366,14 @@ function EmotePanel:LoadPosition()
     if not EmotePanelSavedVars then EmotePanelSavedVars = {} end
     if not EmotePanelSavedVars.positions then EmotePanelSavedVars.positions = {} end
 
+    if not InCombatLockdown() then
+        local fit = math.min(UIParent:GetWidth() / self.frame:GetWidth(), UIParent:GetHeight() / self.frame:GetHeight())
+        local scale = math.min(GetScalePercent() / 100, math.max(1, fit))
+        if self.frame:GetScale() ~= scale then
+            self.frame:SetScale(scale)
+            self.wheelDisplay:SetScale(scale)
+        end
+    end
     local position = self:GetWheelPosition()
 
     self.frame:ClearAllPoints()
@@ -1279,17 +1394,19 @@ function EmotePanel:GetPositionOffsets()
     local point = ANCHOR_OFFSETS[position.point]
     local relativePoint = ANCHOR_OFFSETS[position.relativePoint]
     local x, y = position.x, position.y
+    local scale = self.frame:GetScale()
     -- Translate older dragged positions without changing their saved anchor.
     if point and relativePoint and (position.point ~= "CENTER" or position.relativePoint ~= "CENTER") then
-        x = x + relativePoint[1] * UIParent:GetWidth() - point[1] * self.frame:GetWidth()
-        y = y + relativePoint[2] * UIParent:GetHeight() - point[2] * self.frame:GetHeight()
+        x = x + relativePoint[1] * UIParent:GetWidth() - point[1] * self.frame:GetWidth() * scale
+        y = y + relativePoint[2] * UIParent:GetHeight() - point[2] * self.frame:GetHeight() * scale
     end
     return x, y
 end
 
 local function GetPositionLimits(frame)
-    return math.max(0, math.floor((UIParent:GetWidth() - frame:GetWidth()) / 2)),
-        math.max(0, math.floor((UIParent:GetHeight() - frame:GetHeight()) / 2))
+    local scale = frame:GetScale()
+    return math.max(0, math.floor((UIParent:GetWidth() - frame:GetWidth() * scale) / 2)),
+        math.max(0, math.floor((UIParent:GetHeight() - frame:GetHeight() * scale) / 2))
 end
 
 function EmotePanel:GetCursorCenterFraction()
@@ -1302,19 +1419,23 @@ end
 function EmotePanel:GetWheelPosition()
     local positions = EmotePanelSavedVars.positions
     local position = positions and positions.emotePanel or DEFAULT_POSITION
-    if not EmotePanelSavedVars.followCursorCenter then return position end
-    local fraction = self:GetCursorCenterFraction()
-    if not fraction then return position end
+    local scale = self.frame:GetScale()
+    local fraction = EmotePanelSavedVars.followCursorCenter and self:GetCursorCenterFraction()
+    -- Saved offsets use UIParent units. The anchored frames use their own scale.
+    if not fraction then
+        if scale == 1 then return position end
+        return {point = position.point, relativePoint = position.relativePoint, x = position.x / scale, y = position.y / scale}
+    end
 
     local x = self:GetPositionOffsets()
     local maxX, maxY = GetPositionLimits(self.frame)
     local wheelCenter = self.frame:GetHeight() / 2 - WHEEL_TOP_OFFSET - WHEEL_SIZE / 2
-    local y = UIParent:GetHeight() * (fraction - 0.5) - wheelCenter
+    local y = UIParent:GetHeight() * (fraction - 0.5) - wheelCenter * scale
     return {
         point = "CENTER",
         relativePoint = "CENTER",
-        x = math.max(-maxX, math.min(x, maxX)),
-        y = math.max(-maxY, math.min(y, maxY)),
+        x = math.max(-maxX, math.min(x, maxX)) / scale,
+        y = math.max(-maxY, math.min(y, maxY)) / scale,
     }
 end
 
@@ -1331,10 +1452,15 @@ end
 local function SetupWheelFade(self)
     local display = self.wheelDisplay
     local alpha = 0
+    local function HideCombatGlow()
+        self.combatGlow.fade:Stop()
+        self.combatGlow:Hide()
+    end
     local function FinishFade()
         display:SetScript("OnUpdate", nil)
         if alpha == 0 then
             display:Hide()
+            HideCombatGlow()
             local pending = self.pendingWheelRefresh
             if pending then self:RefreshWheel(pending.selection) end
         end
@@ -1361,6 +1487,7 @@ local function SetupWheelFade(self)
         end)
     end
     self.frame:HookScript("OnShow", function()
+        if not self.combatView then HideCombatGlow() end
         PlayWheelSound(SOUNDKIT.GAMEPAD_RADIAL_MENU_OPEN)
         FadeTo(1, FADE_IN_DURATION)
     end)
@@ -1398,10 +1525,12 @@ function EmotePanel:InitializeWheel()
     self:CreateMainFrame()
     self:CreateWheel()
     self:CreateControls()
+    self:PrepareCategoryIcons()
     self:RefreshWheel()
     self:LoadPosition()
     local rangeElapsed = 0
     self.frame:SetScript("OnUpdate", function(_, elapsed)
+        if cooldownRefreshPending then self:RefreshActionCooldowns() end
         if EmotePanelSavedVars.showKeybindLegend == false then
             local alpha = self.legendAlpha
             if self.legendExpanded then
@@ -1436,6 +1565,7 @@ function EmotePanel:InitializeWheel()
         end
     end)
     self.frame:HookScript("OnHide", function()
+        cooldownRefreshPending = nil
         self.legendExpanded = nil
         if self.legendAlpha > 0 then
             self.legendAlpha = 0
@@ -1469,8 +1599,7 @@ function EmotePanel:InitializeWheel()
 end
 
 local function HandleDisplayChanged()
-    EmotePanel:UpdateSecureWheelInput()
-    EmotePanel:SyncCombatWheel(true)
+    EmotePanel:LoadPosition()
     local panel = EmotePanel.customizationPanel
     if panel:IsVisible() then panel:refreshPosition() end
 end
@@ -1486,6 +1615,9 @@ Wheel.CAST_EVENTS = CAST_EVENTS
 Wheel.GetPositionLimits = GetPositionLimits
 Wheel.RoundOffset = RoundOffset
 Wheel.GetTintStrength = GetTintStrength
+Wheel.GetScalePercent = GetScalePercent
+Wheel.DEFAULT_SCALE, Wheel.MIN_SCALE, Wheel.MAX_SCALE, Wheel.SCALE_STEP = DEFAULT_SCALE, MIN_SCALE, MAX_SCALE, SCALE_STEP
+Wheel.GetCombatGlowColor = GetCombatGlowColor
 Wheel.DEFAULT_TINT_STRENGTH = DEFAULT_TINT_STRENGTH
 Wheel.SECTOR_ANGLE = SECTOR_ANGLE
 Wheel.WHEEL_SIZE = WHEEL_SIZE

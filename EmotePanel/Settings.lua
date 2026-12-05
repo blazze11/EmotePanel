@@ -218,6 +218,11 @@ local function CreateHelpPanel(mainPanel)
     function sectionPicker:StepSetting(direction)
         helpPanel:SelectSection(CycleSetting(listModes, section, direction))
     end
+    function helpPanel:AddPetEntrySection()
+        if listModes[#listModes] == "pet" then return end
+        table.insert(listModes, "pet")
+        sectionPicker:GenerateMenu()
+    end
 
     local sectionAction = Widgets.CreateRedButton(helpPanel, "Choose Actions")
     sectionAction:SetSize(112, 24)
@@ -263,6 +268,19 @@ local function CreateHelpPanel(mainPanel)
     moveHint:SetPoint("LEFT", edit, "RIGHT", 8, 0)
     moveHint:SetText("Move selected entry")
 
+    local overrides = CreateFrame("Frame", nil, helpPanel)
+    overrides:SetSize(320, 24)
+    overrides:SetPoint("TOPLEFT", up, "BOTTOMLEFT", 0, -8)
+    local overridesLabel = overrides:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    overridesLabel:SetPoint("LEFT")
+    overridesLabel:SetText("Entry overrides")
+    local resetOverrides = Widgets.CreateRedButton(overrides, "Reset All Entry Overrides")
+    resetOverrides:SetSize(190, 24)
+    resetOverrides:SetPoint("LEFT", overridesLabel, "RIGHT", 10, 0)
+    Widgets.AddSettingsTooltip(resetOverrides, "Reset All Entry Overrides",
+        "Restore default icons, names, and text on wheel entries in the active profile.")
+    resetOverrides:SetScript("OnClick", function() Widgets.ShowConfirmation("EMOTEPANEL_RESET_ALL") end)
+
     local resetBesideAction, moveAnchor
     local function LayoutHeader(showAction, showReset)
         sectionAction:SetShown(showAction)
@@ -287,7 +305,7 @@ local function CreateHelpPanel(mainPanel)
     -- Create and store scroll frame reference both locally and globally
     local scrollFrame = CreateFrame("ScrollFrame", AddonName .. "ListScrollFrame", helpPanel,
         "ScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", up, "BOTTOMLEFT", 0, -10)
+    scrollFrame:SetPoint("TOPLEFT", overrides, "BOTTOMLEFT", 0, -10)
     scrollFrame:SetPoint("BOTTOMRIGHT", helpPanel, "BOTTOMRIGHT", -30, 20)
 
     helpPanel.scrollFrame = scrollFrame
@@ -757,10 +775,10 @@ end
 local function CreatePositionControls(panel, anchor)
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -13)
-    title:SetText("Wheel position")
+    title:SetText("Wheel size and position")
 
     local controls = CreateFrame("Frame", nil, panel)
-    controls:SetSize(420, 109)
+    controls:SetSize(420, 135)
     controls:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
 
     local cursorCenter = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
@@ -778,29 +796,32 @@ local function CreatePositionControls(panel, anchor)
         EmotePanel:LoadPosition()
         panel:refreshPosition()
     end)
-    local function CreateSlider(axis, labelText, y)
-        local slider = CreateFrame("Frame", AddonName .. "Position" .. axis, controls, "MinimalSliderWithSteppersTemplate")
+    local function CreateSlider(name, labelText, y, value, minValue, maxValue, step, tooltip)
+        local slider = CreateFrame("Frame", AddonName .. name, controls, "MinimalSliderWithSteppersTemplate")
         slider:SetSize(250, 20)
         slider:SetPoint("TOPLEFT", 108, y)
-        slider:Init(50, 0, 100, 100)
+        slider:Init(value, minValue, maxValue, (maxValue - minValue) / step)
+        slider.Slider:SetObeyStepOnDrag(true)
         local label = controls:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         label:SetPoint("RIGHT", slider, "LEFT", -10, 0)
         label:SetText(labelText)
-        local direction = axis == "X" and "right" or "up"
-        local tooltip = "Move the wheel " .. direction .. " by increasing the percentage. 50% centers this axis."
         Widgets.AddSettingsTooltip(slider, labelText, tooltip, label)
         Widgets.AddSettingsTooltip(slider.Slider, labelText, tooltip)
-        Widgets.AddSettingsTooltip(slider.Back, labelText, "Decrease this axis by one percentage point.")
-        Widgets.AddSettingsTooltip(slider.Forward, labelText, "Increase this axis by one percentage point.")
+        Widgets.AddSettingsTooltip(slider.Back, labelText, "Decrease by " .. step .. " percentage points.")
+        Widgets.AddSettingsTooltip(slider.Forward, labelText, "Increase by " .. step .. " percentage points.")
         function slider:StepSetting(direction)
-            self:SetValue(self.Slider:GetValue() + direction)
+            self:SetValue(self.Slider:GetValue() + direction * step)
         end
         slider.percentText = controls:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         slider.percentText:SetPoint("LEFT", slider, "RIGHT", 12, 0)
         return slider
     end
-    local xSlider = CreateSlider("X", "Horizontal (X)", -29)
-    local ySlider = CreateSlider("Y", "Vertical (Y)", -55)
+    local scaleSlider = CreateSlider("WheelScale", "Wheel Scale", -29, Wheel.DEFAULT_SCALE,
+        Wheel.MIN_SCALE, Wheel.MAX_SCALE, Wheel.SCALE_STEP, "Resize the main and Pet Wheels. Large sizes are limited by screen space.")
+    local xSlider = CreateSlider("PositionX", "Horizontal (X)", -55, 50, 0, 100, 1,
+        "Move the wheel right by increasing the percentage. 50% centers this axis.")
+    local ySlider = CreateSlider("PositionY", "Vertical (Y)", -81, 50, 0, 100, 1,
+        "Move the wheel up by increasing the percentage. 50% centers this axis.")
 
     local refreshing
     local function SetPercent(slider, percent)
@@ -816,6 +837,10 @@ local function CreatePositionControls(panel, anchor)
         local x, y = EmotePanel:GetPositionOffsets()
         local maxX, maxY = Wheel.GetPositionLimits(EmotePanel.frame)
         refreshing = true
+        local scale = Wheel.GetScalePercent()
+        local fitted = Wheel.RoundOffset(EmotePanel.frame:GetScale() * 100)
+        scaleSlider:SetValue(scale)
+        scaleSlider.percentText:SetText(fitted < scale and ("%d%% (%d%% fit)"):format(scale, fitted) or ("%d%%"):format(scale))
         RefreshSlider(xSlider, x, maxX)
         local following = EmotePanelSavedVars.followCursorCenter == true
         local fraction = EmotePanel:GetCursorCenterFraction()
@@ -840,6 +865,14 @@ local function CreatePositionControls(panel, anchor)
         SetPercent(slider, percent)
     end
     local valueChanged = MinimalSliderWithSteppersMixin.Event.OnValueChanged
+    scaleSlider:RegisterCallback(valueChanged, function(_, value)
+        if refreshing or InCombatLockdown() then return end
+        local percent = Wheel.RoundOffset(value / Wheel.SCALE_STEP) * Wheel.SCALE_STEP
+        if percent == Wheel.GetScalePercent() then return end
+        EmotePanelSavedVars.wheelScale = percent
+        EmotePanel:LoadPosition()
+        panel:refreshPosition()
+    end, scaleSlider)
     xSlider:RegisterCallback(valueChanged, OnValueChanged, xSlider)
     ySlider:RegisterCallback(valueChanged, OnValueChanged, ySlider)
 
@@ -855,7 +888,6 @@ local function CreatePositionControls(panel, anchor)
             panel:refreshPosition()
         end)
     end)
-    return controls
 end
 
 local function CreateCustomizationPanel(mainPanel)
@@ -935,6 +967,25 @@ local function CreateCustomizationPanel(mainPanel)
     cooldownLabel:SetText("Show action cooldowns")
     Widgets.AddSettingsTooltip(cooldownCheck, "Show action cooldowns", "Show cooldown countdown numbers on Actions, Favorites, and the Pet Wheel. The circular swipe stays visible with numbers off.", cooldownLabel)
 
+    local glowLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    glowLabel:SetPoint("LEFT", cooldownCheck, "LEFT", 210, 0)
+    glowLabel:SetText("Combat glow")
+    local glowDropdown = CreateFrame("DropdownButton", AddonName .. "CombatGlowColor", panel, "WowStyle1DropdownTemplate")
+    glowDropdown:SetWidth(128)
+    glowDropdown:SetPoint("LEFT", glowLabel, "RIGHT", 8, 0)
+    Widgets.AddSettingsTooltip(glowDropdown, "Combat glow", "Choose red or your character's class color for the rim on both wheels in combat.", glowLabel)
+    local glowColors = {"red", "class"}
+    local function IsGlowColorSelected(value) return Wheel.GetCombatGlowColor() == value end
+    local function SelectGlowColor(value) EmotePanelSavedVars.combatGlowColor = value end
+    glowDropdown:SetupMenu(function(_, root)
+        root:CreateRadio("Red", IsGlowColorSelected, SelectGlowColor, "red")
+        root:CreateRadio("Class color", IsGlowColorSelected, SelectGlowColor, "class")
+    end)
+    function glowDropdown:StepSetting(direction)
+        SelectGlowColor(CycleSetting(glowColors, Wheel.GetCombatGlowColor(), direction))
+        self:GenerateMenu()
+    end
+
     local tooltipCheck = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     tooltipCheck:SetSize(24, 24)
     tooltipCheck:SetPoint("TOPLEFT", cooldownCheck, "BOTTOMLEFT", 0, -8)
@@ -1011,19 +1062,12 @@ local function CreateCustomizationPanel(mainPanel)
         EmotePanel:RefreshCombatAppearance()
     end)
 
-    local position = CreatePositionControls(panel, tintCheck)
-    local overrides = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    overrides:SetPoint("TOPLEFT", position, "BOTTOMLEFT", 0, -15)
-    overrides:SetText("Entry overrides")
-    local reset = Widgets.CreateRedButton(panel, "Reset All Entry Overrides")
-    reset:SetSize(190, 24)
-    reset:SetPoint("TOPLEFT", overrides, "BOTTOMLEFT", 0, -6)
-    Widgets.AddSettingsTooltip(reset, "Reset All Entry Overrides", "Restore default icons, names, and text for built-in entries.")
-    reset:SetScript("OnClick", function() Widgets.ShowConfirmation("EMOTEPANEL_RESET_ALL") end)
+    CreatePositionControls(panel, tintCheck)
     local function Refresh(self)
         legend:SetChecked(EmotePanelSavedVars.showKeybindLegend ~= false)
         legendHint:SetChecked(EmotePanelSavedVars.showLegendHint ~= false)
         cooldownCheck:SetChecked(EmotePanelSavedVars.macroCooldowns ~= false)
+        glowDropdown:GenerateMenu()
         tooltipCheck:SetChecked(EmotePanelSavedVars.showWheelTooltips == true)
         tintCheck:SetChecked(EmotePanelSavedVars.tintWheelSegments ~= false)
         soundCheck:SetChecked(EmotePanelSavedVars.wheelSounds ~= false)
@@ -1094,12 +1138,6 @@ local function CreateWheelBindingControls(panel, header)
     end
     local titles = {"Primary wheel keybind", "Secondary wheel keybind"}
     local petLabel
-    if EmotePanel.supportsPetWheel then
-        titles[3] = "Primary pet wheel keybind"
-        titles[4] = "Secondary pet wheel keybind"
-        petLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        petLabel:SetText("Pet Keybind")
-    end
 
     local function BindingSlot(index)
         if index > 2 then return index - 2, true end
@@ -1135,7 +1173,7 @@ local function CreateWheelBindingControls(panel, header)
         panel:RefreshWheelBindings()
     end
 
-    for index, title in ipairs(titles) do
+    local function CreateBindingButton(index)
         local button = Widgets.CreateRedButton(panel, "Not bound")
         button:SetSize(114, 24)
         if index == 1 then
@@ -1168,14 +1206,29 @@ local function CreateWheelBindingControls(panel, header)
                 panel:StartWheelBindingCapture(index)
             end
         end)
-        Widgets.AddSettingsTooltip(button, title, "Click and press a keyboard key or controller button to assign it and replace its current WoW binding. Right-click clears this binding. The keybind works in and out of combat.", index == 1 and label or index == 3 and petLabel or nil)
+        Widgets.AddSettingsTooltip(button, titles[index], "Click and press a keyboard key or controller button to assign it and replace its current WoW binding. Right-click clears this binding. The keybind works in and out of combat.", index == 1 and label or index == 3 and petLabel or nil)
         button.clearSettingBinding = true
         buttons[index] = button
     end
-    status:SetPoint("TOPLEFT", buttons[3] or buttons[1], "BOTTOMLEFT", -bindingColumn, -6)
+    CreateBindingButton(1)
+    CreateBindingButton(2)
+    status:SetPoint("TOPLEFT", buttons[1], "BOTTOMLEFT", -bindingColumn, -6)
     status:SetWidth(370)
     status:SetJustifyH("LEFT")
     panel.wheelBindingButtons = buttons
+
+    function panel:CreatePetBindings()
+        if buttons[3] then return end
+        titles[3], titles[4] = "Primary pet wheel keybind", "Secondary pet wheel keybind"
+        petLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        petLabel:SetText("Pet Keybind")
+        CreateBindingButton(3)
+        CreateBindingButton(4)
+        status:ClearAllPoints()
+        status:SetPoint("TOPLEFT", buttons[3], "BOTTOMLEFT", -bindingColumn, -6)
+        self:RefreshWheelBindings()
+    end
+    if EmotePanel.supportsPetWheel then panel:CreatePetBindings() end
 
     local gamepadCheck = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     gamepadCheck:SetSize(24, 24)
@@ -1545,7 +1598,8 @@ local function CreateSettingsWindow()
                 end
             end
         end
-        return (nearest or current).frame
+        local target = (nearest or current).frame
+        return (nearest and step > 0 and target.settingsFocusFromAbove) or target
     end
 
     local function FindFocusedIndex(controls)
@@ -1822,6 +1876,8 @@ local function GuidePages()
         {"Start Here", {
             {"Set up your wheel keybinds",
                 "Choose Wheel Keybinds for the main and Pet Wheels. Type {/ep setup} outside combat to assign the primary Wheel Keybind directly. Use Tint wheel segments and Tint strength in Customization to adjust the idle colors on both wheels."},
+            {"Combat glow", "In Customization under Display and feedback, choose Red or Class color. The setting applies to both wheels."},
+            {"Wheel Scale", "In Customization under Wheel size and position, resize both wheels from 75% to 150%. The scale saves with your active profile."},
             {"Gamepad keybinds",
                 "Select a keybind slot and press the button you want to assign. On the wheel, use either stick to highlight a segment, or press D-pad up or down to move one segment at a time.\n\n"
                 .. "From Categories, use the left shoulder button to open Actions. Add abilities, items, or macros in the Actions settings tab first. Each type has its own highlight color. Use Back to return, or use the right shoulder button from the first Actions page when paging can wrap.\n\n"
@@ -1844,7 +1900,7 @@ local function GuidePages()
         {"Categories - Game Shortcuts", {
             {"Choose your shortcuts", "These categories open game windows or run common commands. Choose which categories appear under Settings, on the Categories tab. To add a slash command, choose Commands in Entries, select Add custom command, and enter a command such as {/roll 20}."},
             {"Commands", "Opens your bags and runs common commands.\nExamples: Backpack, Dismount, Roll, Ready Check"},
-            {"Player Interactions", "Enable this category on the Categories tab. Target another player for shortcuts such as Inspect, Trade, and Invite. Leave Group is available while grouped."},
+            {"Player Interactions", "Enable this category on the Categories tab. Target another player for shortcuts such as Inspect, Trade, and Invite. WoW can limit which shortcuts are available. Leave Group is available while grouped."},
             {"Game Panels", "Opens WoW windows outside combat.\nExamples: World Map, Quest Log, Character Info, Spellbook"},
             {"Gamepad", "", "{PADLSTICKAXIS} or {DIRPADVERTICAL} Highlight    {PAD1} Open or use    {PAD2} Return"},
             {"Mouse and keyboard", "", "{MOUSELEFT} Open or use    {MOUSERIGHT} the center to return"},
@@ -1872,9 +1928,11 @@ local function GuidePages()
                 "1. Open Actions in Settings. Choose Abilities, Items, Macros, Mounts, Companion Pets, or Toy Box.\n"
                 .. "2. Check an entry to add it. Uncheck it to remove it. Try adding a potion or a mount.\n"
                 .. "3. Open the main wheel with your assigned keybind. From Categories, open Actions and use the entry you added. Use your wheel keybind in combat.\n"
-                .. "4. If combat ends with the wheel open, keep using it. Mounts become available when combat ends. Press again if you started a press before the transition."
+                .. "4. The combat glow fades when combat ends. You can keep using the open wheel. Mounts become available, and any action you were holding needs a fresh press."
             },
-            {"Gamepad", "", "{DIRPADHORIZONTAL} Switch lists    {PAD1} Check an entry or use it on the wheel    {PADLSHOULDER} Open Actions from Categories"},
+            {"Upgrade ability ranks", "In Actions under Abilities, find Upgrade to Highest Ranks below the rank filter. Use it after learning new ranks to upgrade matching abilities on your wheel and merge duplicates."},
+            {"Swap gear", "Add weapons, trinkets, or other gear from Items. Select the gear on the wheel to equip it in WoW's default slot. If it is already equipped and has a Use effect, selection activates that effect. WoW applies its usual equipment restrictions."},
+            {"Gamepad", "Moving down to the source buttons starts on Abilities.", "{DIRPADHORIZONTAL} Switch lists    {DIRPADVERTICAL} Move    {PAD1} Select"},
             {"Mouse and keyboard", "Choose a list and check an entry. Scroll up from Categories to open Actions, then click the entry to use it.", "{MOUSELEFT}"},
         }},
         {"Automatic Actions and ConsolePort", {
@@ -1890,7 +1948,8 @@ local function GuidePages()
         {"Edit, Reorder, and Hide", {
             {"Customize what appears",
                 "1. Edit an entry. Highlight it on the wheel or find it under Entries. Open its editor to change its icon or edit a custom message. To change the icon, open Choose Icon, pick one, then save the entry.\n"
-                .. "2. Move or hide an entry. In Entries, choose its section and find the row. Move it up or down to change its position. Uncheck it to hide it. Check it again to bring it back."
+                .. "2. Move or hide an entry. In Entries, choose its section and find the row. Move it up or down to change its position. Uncheck it to hide it. Check it again to bring it back.\n"
+                .. "3. Select Reset All Entry Overrides in Entries to restore the original icons, names, and text on the active profile."
             },
             {"Gamepad", "", "{PAD4} Edit or open Choose Icon    {PAD1} Choose an icon, save, or toggle a checkbox    {DIRPADHORIZONTAL} Move a focused row"},
             {"Mouse and keyboard", "Edit an entry with Right-Click. Select a row with Left-Click, then click Up or Down to move it. Click its checkbox to hide or show it.", "{MOUSERIGHT}    {MOUSELEFT}"},
@@ -1908,7 +1967,7 @@ local function GuidePages()
             {"Use pet commands",
                 "1. If you play a Hunter or Warlock, assign a Pet Keybind on the General tab.\n"
                 .. "2. Summon a living pet and press that binding. Pick a command such as Follow and use it.\n"
-                .. "3. To toggle autocast, highlight a pet ability that supports it and use the autocast control. Enabled autocast pulses amber. Active commands and stances pulse green. The Pet Wheel stays open when combat ends while your pet is still alive and summoned."},
+                .. "3. To toggle autocast, highlight a pet ability that supports it and use the autocast control. Enabled autocast pulses amber. Active commands and stances pulse green. The combat glow fades when combat ends. The Pet Wheel stays open while your pet is still alive and summoned."},
             {"Gamepad", "", "{PAD1} Use a pet command    {PAD3} Toggle autocast"},
             {"Mouse and keyboard",
                 "Left-Click to use a pet command. Right-Click a supported pet ability to toggle autocast.",
@@ -1950,7 +2009,7 @@ local function GuidePages()
             {"/ep or /emotepanel", "Open or close EmotePanel Settings. If combat closes Settings, it reopens on the same tab once combat ends and the wheel is closed."},
             {"/ep config", "Open Settings on the General tab."},
             {"/ep setup", "Open the primary wheel keybind dialog outside combat."},
-            {"/ep list", "Open Entries on Favorites."},
+            {"/ep list", "Open Entries on Favorites. Manage entries or reset their overrides."},
             {"/ep actions", "Choose actions for the wheel."},
             {"/ep profiles", "Switch profiles, review pending wheel keys, save a copy, delete, import, or export."},
         }},
@@ -1959,7 +2018,7 @@ local function GuidePages()
             {"/ep categories", "Choose and arrange categories."},
             {"/ep reset", "Confirm a full reset of the active profile to addon defaults. Opens General after the reset."},
             {"/ep debug", "Check whether combat logging is on."},
-            {"/ep debug on or /ep debug off", "Turn combat logging on or off for this session. If an action fails, capture the Input and Secure click lines and any on-screen error."},
+            {"/ep debug on or /ep debug off", "Turn combat logging on or off for this session. If an action fails, capture the Input, Secure click, and WoW error lines."},
             {"/ep help or /ep scroll", "Open this guide."},
             {"/ep new", "Open the New tab to read release notes."},
         }},
@@ -2162,6 +2221,16 @@ end
 local function CreateChangelogPanel(parent)
     -- These are the player-facing highlights from CHANGELOG.md.
     return CreateSettingsBook(parent, "NewPanel", {
+        {"Version 0.27.0", {
+            {"• Resize the main wheel and Pet Wheel", ""},
+            {"• Choose a red or class-colored combat glow", ""},
+            {"• Upgrade selected abilities to the highest rank you've learned", ""},
+            {"• Swap weapons, trinkets, and other gear from Actions", ""},
+            {"• Find Reset All Entry Overrides under Entries", ""},
+            {"• Improved wheel loading and combat performance", ""},
+            {"• Fixed Call Pet names after switching pets", ""},
+            {"• Fixed group shortcuts and a stray ConsolePort icon", ""},
+        }},
         {"Version 0.26.0", {
             {"• Both wheels stay open when combat ends", ""},
             {"• Animated icon rings and colors for target markers and pings", ""},
@@ -2222,6 +2291,10 @@ local function CreateInterfaceOptions()
     local customizationPanel = CreateCustomizationPanel(canvas)
     EmotePanel.customizationPanel = customizationPanel
     local helpPanel = CreateHelpPanel(canvas)
+    function mainPanel:EnablePetWheel()
+        self:CreatePetBindings()
+        helpPanel:AddPetEntrySection()
+    end
     local actionPicker = ActionPicker.Create(canvas)
     local categoriesPanel = CreateCategoriesPanel(canvas)
     local profilesPanel = ns.Profiles.Create(canvas)
@@ -2282,7 +2355,6 @@ local function CreateInterfaceOptions()
 end
 
 SettingsUI.CreateInterfaceOptions = CreateInterfaceOptions
-SettingsUI.GAMEPAD_BETA_TIP = GAMEPAD_BETA_TIP
 SettingsUI.OpenSettings = OpenSettings
 SettingsUI.OpenWheelBindingSetup = OpenWheelBindingSetup
 SettingsUI.ConfirmResetToDefaults = ConfirmResetToDefaults
