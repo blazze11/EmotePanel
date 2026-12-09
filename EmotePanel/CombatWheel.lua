@@ -66,7 +66,7 @@ function EmotePanel:BuildCombatLayout()
             elseif kind == "macro" then
                 local name, _, body = GetMacroInfo(data.macroIndex)
                 if name == data.name and type(body) == "string" then value = body end
-            elseif kind == "spell" then
+            elseif kind == "spell" and not outOfCombat then
                 value = data.actionID
             elseif kind == "item" then
                 local itemID = data.actionID

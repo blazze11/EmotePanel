@@ -341,7 +341,7 @@ local function OnEvent(self, event, ...)
     elseif event == "SPELLS_CHANGED" then
         Entries.ReadActions()
         ActionPicker.Refresh("spell")
-        EmotePanel:RefreshCurrentEntryPages()
+        Pages.HandleProfessionsChanged()
         Pages.HandleAutomaticActionsChanged()
     elseif event == "QUEST_WATCH_LIST_CHANGED" or event == "QUEST_DATA_LOAD_RESULT" or event == "UNIT_QUEST_LOG_CHANGED"
         or event == "UPDATE_EXTRA_ACTIONBAR" or event == "ACTIONBAR_SLOT_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then

@@ -122,7 +122,8 @@ local function RefName(ref)
     if ref.custom then return ref.label or ref.definition and ref.definition.name or "Custom entry" end
     if ref.mode == "macros" then return ref.name end
     local data = Entries.GetEntryData(ref.mode, ref.key)
-    return data and Entries.GetEntryName(ref.mode, ref.key, data) or tostring(ref.key)
+    return data and Entries.GetEntryName(ref.mode, ref.key, data)
+        or ref.mode == "professions" and Entries.professionSpellNames[ref.key] or tostring(ref.key)
 end
 
 local function Group(ref)

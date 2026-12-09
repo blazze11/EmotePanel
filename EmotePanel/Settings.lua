@@ -210,7 +210,7 @@ local function CreateHelpPanel(mainPanel)
         for _, mode in ipairs(listModes) do
             local name = mode == "macros" and Pages.ACTIONS_TITLE
                 or mode == "pet" and Pages.PET_TITLE
-                or mode == "voicedEmotes" and Entries.voicedEmoteTitle or mode == "professions" and Pages.professionPage.title
+                or mode == "voicedEmotes" and Entries.voicedEmoteTitle or mode == "professions" and Pages.PROFESSIONS_TITLE
                 or mode == "favorites" and "Favorites" or Entries.PANEL_MODES[mode].title
             root:CreateRadio(name, function(value) return section == value end, function(value) helpPanel:SelectSection(value) end, mode)
         end
@@ -1906,7 +1906,7 @@ local function GuidePages()
             {"Mouse and keyboard", "", "{MOUSELEFT} Open or use    {MOUSERIGHT} the center to return"},
         }},
         {"Categories - Utilities", {
-            {"Professions", "Opens professions your character has learned. Available outside combat.\nExamples: Alchemy, Blacksmithing, Cooking, Fishing"},
+            {"Professions", "Open crafting windows and use learned Fishing, Find Herbs, Find Minerals, Disenchant, and Find Fish actions outside combat. Use the page controls if the wheel has more than eight entries."},
             {"Target Marker", "Marks your target or your own character. Open it from Categories or Commands.\nExamples: Mark Skull, Mark Cross, Mark Moon, Mark Star"},
             {"Ping System", "Enable it in Categories to send group pings. Each ping's segment and icon ring match its icon color.", "{PAD1} Target    {PAD4} Self    {PAD2} Close"},
             {"Gamepad", "", "{PADLSTICKAXIS} or {DIRPADVERTICAL} Highlight    {PAD1} Open or use    {PAD2} Return"},
@@ -2009,7 +2009,7 @@ local function GuidePages()
             {"/ep or /emotepanel", "Open or close EmotePanel Settings. If combat closes Settings, it reopens on the same tab once combat ends and the wheel is closed."},
             {"/ep config", "Open Settings on the General tab."},
             {"/ep setup", "Open the primary wheel keybind dialog outside combat."},
-            {"/ep list", "Open Entries on Favorites. Manage entries or reset their overrides."},
+            {"/ep list", "Open Entries on Favorites. Choose Professions to arrange crafting shortcuts and learned profession actions."},
             {"/ep actions", "Choose actions for the wheel."},
             {"/ep profiles", "Switch profiles, review pending wheel keys, save a copy, delete, import, or export."},
         }},
@@ -2221,6 +2221,9 @@ end
 local function CreateChangelogPanel(parent)
     -- These are the player-facing highlights from CHANGELOG.md.
     return CreateSettingsBook(parent, "NewPanel", {
+        {"Version 0.28.0", {
+            {"• Cast Fishing, Find Herbs, Find Minerals, Disenchant, and Find Fish from Professions as you learn them", ""},
+        }},
         {"Version 0.27.0", {
             {"• Resize the main wheel and Pet Wheel", ""},
             {"• Choose a red or class-colored combat glow", ""},

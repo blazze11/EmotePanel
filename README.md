@@ -19,6 +19,8 @@ An open main wheel or Pet Wheel stays open when combat ends. You can keep using 
 
 Use **Customization** to resize both wheels and choose a red or class-colored combat glow. Add weapons and trinkets under **Actions → Items** to equip them from the wheel.
 
+Open **Professions** for crafting shortcuts and learned actions such as Fishing, Find Herbs, and Disenchant.
+
 | Action | Controller | Mouse |
 | --- | --- | --- |
 | Open or use | <img src="https://raw.githubusercontent.com/wiki/blazze11/EmotePanel/glyphs/xbox-a.png" alt="Xbox A" width="25" height="25"> <img src="https://raw.githubusercontent.com/wiki/blazze11/EmotePanel/glyphs/ps-cross.png" alt="PlayStation Cross" width="25" height="25"> | Left-click |

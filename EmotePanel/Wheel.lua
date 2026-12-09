@@ -143,6 +143,7 @@ local function SetSelectionTint(texture, color)
 end
 
 local function GetSelectionType(mode, key, data)
+    if mode == "professions" then return "profession" end
     if Entries.IsPlayerInteraction(mode, key) then return "interactions" end
     if mode == "emotes" and Entries.voicedEmoteTokens[Entries.GetEmoteToken(data)] then
         return "voicedEmotes"
@@ -256,6 +257,7 @@ local function GetWheelEntryPreview(mode, key, data, slot)
     if slot.usability == "power" then return "Not enough resources", WHEEL_STATUS_COLORS.power end
     if slot.actionOnCooldown then return "On cooldown", WHEEL_STATUS_COLORS.cooldown end
     if slot.usability == "unavailable" then return "Currently unavailable", WHEEL_STATUS_COLORS.warning end
+    if mode == "professions" then return Entries.GetEntryPreview(mode, key, data) end
     if mode == "pet" and data.active then
         local color = WHEEL_STATUS_COLORS.active
         if data.attacking then return "Attacking", color end
@@ -1200,8 +1202,7 @@ function EmotePanel:CreateControls()
         if EmotePanelSavedVars.followCursorCenter then self:LoadPosition() end
         Entries.ReadPetActions()
         Pages.BuildPetPages()
-        if Entries.RefreshCarriedActionItems() then Pages.BuildCategoryPages() end
-        Pages.RefreshProfessions()
+        Pages.RefreshProfessions(Entries.RefreshCarriedActionItems())
         if self.openingPetWheel then
             self:ShowPetStartPage()
         else
@@ -1310,7 +1311,7 @@ function EmotePanel:RefreshGamepadHint()
             end
         end
         actions = actions .. "    "
-    elseif Pages.currentPage.mode == "pet" or Pages.currentPage == Pages.professionPage or Pages.IsCategoryWheelEnabled() then
+    elseif Pages.currentPage.mode == "pet" or Pages.currentPage.mode == "professions" or Pages.IsCategoryWheelEnabled() then
         actions = ""
     else
         actions = "Browse pages and press " .. Widgets.GamepadGlyph("PAD3", "X") .. " to add    "

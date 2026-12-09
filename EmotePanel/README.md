@@ -1,4 +1,4 @@
-# EmotePanel 0.27.0 (development)
+# EmotePanel 0.28.0
 
 For WoW: Forever 1.60.1 (interface 16001). Type `/ep setup` outside combat and
 press a key or controller button to assign your primary **Wheel Keybind**.
@@ -466,14 +466,19 @@ shortcuts become available again when combat ends. WoW still controls access
 to panels that require an unlock. Existing Inventory and Reagent Bag Favorites merge into Backpack.
 Inventory customizations take precedence when both shortcuts were customized.
 
-Open **Professions** from the category wheel or page left from the first
-Favorites page, past any Actions pages, in the default layout. It lists only the current character's learned professions,
-with up to two primaries followed by all learned secondaries. The preview
-shows the skill rank. A/Cross or left-click opens crafting when available
-or the WoW professions overview otherwise. Both paths use protected windows
-and are unavailable in combat. Profession icons can be edited with
-Y/Triangle or right-click. Favorited professions stay saved account-wide
-and only appear on characters that have learned them.
+Open **Professions** from the category wheel. In the Favorites-first layout, page
+left past any Actions pages. Crafting shortcuts show your skill rank and open
+the crafting window when available, or the WoW professions overview otherwise.
+The wheel also shows **Fishing**, **Find Herbs**, **Find Minerals**,
+**Disenchant**, and **Find Fish** when your character has learned the relevant
+profession and action. **Fishing** casts your line. **Bait and Tackle** opens
+the Fishing crafting window.
+
+Use A/Cross or left-click outside combat. Use the page controls when more than
+eight entries are visible. Choose **Professions** in `/ep list` to hide or
+reorder entries, or use Y/Triangle or right-click on the wheel to edit an icon.
+Favorites and entry settings stay saved with the active profile when an entry
+is unavailable on a character.
 
 Say Chat and Party Chat each start with 16 messages across two pages.
 Say uses local chat for greetings, questing, and campfire conversation.
@@ -590,7 +595,7 @@ keeping other profiles and your WoW keybinds. Both actions are available outside
 | `/ep`, `/emotepanel` | Open or close EmotePanel settings. |
 | `/ep config` | Open settings on the General tab. |
 | `/ep setup` | Open the primary wheel keybind dialog outside combat. |
-| `/ep list` | Reorder Favorites, manage wheel entries, and reset entry overrides. |
+| `/ep list` | Reorder Favorites, manage wheel entries such as learned profession actions, and reset entry overrides. |
 | `/ep actions` | Choose entries for the Actions wheel. |
 | `/ep profiles` | Switch profiles, review pending wheel keys, Save As, delete, import, or export. |
 | `/ep categories` | Customize and reorder Category Wheel shortcuts. |
