@@ -9,7 +9,7 @@ local ActionPicker = ns.ActionPicker
 
 local ACTIONS_TITLE = "Actions"
 local PET_TITLE = "Pet"
-local categoryOrder = { "emotes", "voicedEmotes", "chat", "party", "commands", "interactions", "panels" }
+local categoryOrder = { "emotes", "voicedEmotes", "chat", "party", "commands", "interactions", "panels", "professions" }
 local categoryPages = {}
 local petPages = {}
 local petLayoutActions = {}
@@ -24,7 +24,7 @@ local pingPage = {
     entries = {1, 2, 3, 4, 5, 6},
 }
 local markerOrigin
-local professionPage = { mode = "professions", title = "Professions", count = 0, entries = {} }
+local PROFESSIONS_TITLE = Entries.categoryByID.professions.name
 local grouped
 local visibleFavorites
 
@@ -81,6 +81,7 @@ local function BuildCategoryPages()
             entries = Entries.GetVisibleEntryIDs(category)
         end
         local pageCount = math.ceil(#entries / ns.SECTOR_COUNT)
+        if mode == "professions" then pageCount = math.max(1, pageCount) end
         if leaveGroup then pageCount = pageCount + 1 end
         for page = 1, pageCount do
             -- Actions advance left from the opening page.
@@ -95,14 +96,15 @@ local function BuildCategoryPages()
                 first = dedicatedPage and 1 or first,
                 entries = dedicatedPage and {leaveGroup} or entries,
                 count = dedicatedPage and 1 or math.min(ns.SECTOR_COUNT, #entries - first + 1),
-                title = ("%s  %d / %d"):format(title, number, pageCount),
+                title = mode == "professions" and pageCount == 1 and title
+                    or ("%s  %d / %d"):format(title, number, pageCount),
             })
         end
     end
     for _, category in ipairs(categoryOrder) do
-        AddPages(category, category == "voicedEmotes" and Entries.voicedEmoteTitle or Entries.PANEL_MODES[category].title)
+        AddPages(category, category == "voicedEmotes" and Entries.voicedEmoteTitle
+            or category == "professions" and PROFESSIONS_TITLE or Entries.PANEL_MODES[category].title)
     end
-    table.insert(categoryPages, professionPage)
     if Entries.GetPingCommand() then table.insert(categoryPages, pingPage) end
     AddPages("macros", ACTIONS_TITLE)
 end
@@ -118,14 +120,9 @@ local function RefreshVisibleFavorites()
     end
 end
 
-local function RefreshProfessionPage()
-    professionPage.entries = Entries.GetVisibleEntryIDs("professions")
-    professionPage.count = #professionPage.entries
-end
-
-local function RefreshProfessions()
-    Entries.ReadProfessions()
-    RefreshProfessionPage()
+local function RefreshProfessions(rebuildPages)
+    local layoutChanged = Entries.ReadProfessions()
+    if rebuildPages or layoutChanged then BuildCategoryPages() end
     RefreshVisibleFavorites()
 end
 
@@ -347,9 +344,7 @@ function EmotePanel:RestoreCombatPage(selection, origin)
     Entries.RefreshCarriedActionItems()
     Entries.ReadAutomaticActions()
     BuildPetPages()
-    BuildCategoryPages()
-    RefreshProfessionPage()
-    RefreshVisibleFavorites()
+    RefreshProfessions(true)
     if IsCategoryWheelEnabled() then Pages.categoryWheel = MakeCategoryWheel() end
     markerOrigin = origin and origin.mode
 
@@ -476,7 +471,6 @@ function EmotePanel:RefreshEntryPages()
     Entries.RefreshCarriedActionItems()
     BuildCategoryPages()
     BuildPetPages()
-    RefreshProfessionPage()
     RefreshVisibleFavorites()
     if Pages.currentPage.mode == "pet" then
         self:RefreshPetPage()
@@ -493,7 +487,7 @@ function EmotePanel:RefreshPetPage()
     end
 end
 
-function EmotePanel:RefreshCurrentEntryPages()
+function EmotePanel:RefreshCurrentEntryPages(preserveEntry)
     if self.combatView or Pages.currentPage.mode == "pet" then
         BuildCategoryPages()
         RefreshVisibleFavorites()
@@ -501,6 +495,10 @@ function EmotePanel:RefreshCurrentEntryPages()
         return
     end
     local category = Pages.currentPage.category or Pages.currentPage.mode
+    local mode, key
+    if preserveEntry and (category == "professions" or category == "favorites") then
+        mode, key = GetSectorEntry(self.selected)
+    end
     local first, last = GetCategoryPageRange(category)
     local actions = category == "macros"
     local pageOffset = Pages.currentPageIndex and first
@@ -510,6 +508,15 @@ function EmotePanel:RefreshCurrentEntryPages()
 
     local newFirst, newLast = GetCategoryPageRange(category)
     if newFirst then
+        if key then
+            for index = newFirst, newLast do
+                local sector = FindSector(GetPage(index), mode, key)
+                if sector then
+                    self:ShowPage(index, sector)
+                    return
+                end
+            end
+        end
         local page = actions and math.max(newFirst, newLast - pageOffset) or math.min(newFirst + pageOffset, newLast)
         self:ShowPage(page, self.selected)
     elseif first and IsCategoryWheelEnabled() and not actions then
@@ -573,8 +580,7 @@ local function Initialize()
     Entries.RefreshCarriedActionItems()
     Entries.LoadFavorites()
     grouped = not not IsInGroup()
-    RefreshProfessions()
-    BuildCategoryPages()
+    RefreshProfessions(true)
     SetDisplayedPage(1, GetPage(1))
 end
 
@@ -622,47 +628,18 @@ local function HandlePetActionsChanged()
 end
 
 local function HandleProfessionsChanged()
-    local helpPanel = SettingsUI.GetVisibleEntryList()
-    if EmotePanel.combatView then
-        RefreshProfessions()
-        if helpPanel then helpPanel:refresh() end
-        return
-    end
     if EmotePanel.frame:IsShown() then
-        local mode, slot = GetSectorEntry(EmotePanel.selected)
-        local previousPageCount = FavoritePageCount()
-        local wasFavoritePage = Pages.currentPage.mode == "favorites"
-        RefreshProfessions()
-        if helpPanel then helpPanel:refresh() end
-        if not Pages.currentPageIndex or Pages.currentPage.mode == "pet" or Pages.currentPage.mode == "targetMarkers" then return end
-        local pageCount = FavoritePageCount()
-        local page = Pages.currentPageIndex + pageCount - previousPageCount
-        if wasFavoritePage then
-            page = math.min(Pages.currentPageIndex, pageCount)
-            for position, entry in ipairs(visibleFavorites) do
-                if entry.mode == mode and entry.index == slot then
-                    EmotePanel:ShowPage(math.floor((position - 1) / ns.SECTOR_COUNT) + 1, (position - 1) % ns.SECTOR_COUNT + 1)
-                    return
-                end
-            end
-        elseif Pages.currentPage == professionPage then
-            for sector, skillLine in ipairs(professionPage.entries) do
-                if skillLine == slot then
-                    EmotePanel:ShowPage(page, sector)
-                    return
-                end
-            end
-        end
-        EmotePanel:ShowPage(page)
-    elseif helpPanel then
-        RefreshProfessions()
-        helpPanel:refresh()
+        Entries.ReadProfessions()
+        EmotePanel:RefreshCurrentEntryPages(true)
+    else
+        RefreshProfessions(true)
+        EmotePanel:SyncCombatWheel()
     end
+    SettingsUI.RefreshEntryList()
 end
 
 Pages.ACTIONS_TITLE = ACTIONS_TITLE
 Pages.TARGET_MARKER_START = TARGET_MARKER_START
-Pages.BuildCategoryPages = BuildCategoryPages
 Pages.BuildPetPages = BuildPetPages
 Pages.GetCategoryPageRange = GetCategoryPageRange
 Pages.GetPage = GetPage
@@ -674,7 +651,7 @@ Pages.PET_TITLE = PET_TITLE
 Pages.RefreshProfessions = RefreshProfessions
 Pages.RefreshVisibleFavorites = RefreshVisibleFavorites
 Pages.categoryOrder = categoryOrder
-Pages.professionPage = professionPage
+Pages.PROFESSIONS_TITLE = PROFESSIONS_TITLE
 
 Pages.GetPageNavigation = GetPageNavigation
 Pages.GetCategoryDestination = GetCategoryDestination

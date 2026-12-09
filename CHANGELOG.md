@@ -1,5 +1,9 @@
 # EmotePanel changelog
 
+## 0.28.0 for WoW: Forever
+
+- Cast Fishing, Find Herbs, Find Minerals, Disenchant, and Find Fish from Professions as you learn them.
+
 ## 0.27.0 for WoW: Forever
 
 - Resize the main wheel and Pet Wheel.

@@ -534,7 +534,25 @@ local categoryByID = {}
 for _, entry in ipairs(categoryEntries) do categoryByID[entry.category] = entry end
 local characterGUID, petUnavailableReason, favorites
 local learnedProfessions = {}
-local professionsBySkillLine = {}
+local professionsByKey = {}
+local FISHING_SPELL_ID = 7620
+-- The first spell ID identifies the entry even when a higher rank is learned.
+local professionSpells = {
+    [182] = {{name = "Find Herbs", ids = {2383, 8387}, preview = "Track herbs on the minimap"}},
+    [186] = {{name = "Find Minerals", ids = {2580, 8388}, preview = "Track ore on the minimap"}},
+    [333] = {{name = "Disenchant", ids = {13262}, preview = "Select an item to disenchant"}},
+    [356] = {
+        {name = "Fishing", ids = {FISHING_SPELL_ID, 7731, 7732, 18248}, preview = "Cast your fishing line"},
+        {name = "Find Fish", ids = {43308}, preview = "Track fishing pools on the minimap"},
+    },
+}
+local professionSpellNames = {}
+for _, spells in pairs(professionSpells) do
+    for _, spell in ipairs(spells) do
+        spell.key = "spell:" .. spell.ids[1]
+        professionSpellNames[spell.key] = spell.name
+    end
+end
 local function GetStorageMode(category)
     if category == "interactions" then return "commands" end
     return category == "voicedEmotes" and "emotes" or category
@@ -598,24 +616,71 @@ local function LoadNativeEmotes()
     AddEmotes(TextEmoteSpeechList or {})
 end
 
+local function ReadProfessionSpell(spell, bookSpells)
+    local spellID
+    for index = #spell.ids, 1, -1 do
+        local id = spell.ids[index]
+        if bookSpells[id] then
+            spellID = id
+            break
+        end
+        if not spellID then
+            local known = C_SpellBook.IsSpellKnown(id)
+            if not issecretvalue(known) and known == true then spellID = id end
+        end
+    end
+    if not spellID then return end
+    local info = bookSpells[spellID] or C_Spell.GetSpellInfo(spellID)
+    if issecretvalue(info) then info = nil end
+    local name, icon = info and info.name, info and info.iconID
+    if issecretvalue(name) then name = nil end
+    if issecretvalue(icon) then icon = nil end
+    return {
+        key = spell.key,
+        name = name or spell.name,
+        icon = icon or "INV_Misc_QuestionMark",
+        preview = spell.preview,
+        actionType = "spell",
+        actionID = spellID,
+        outOfCombat = true,
+    }
+end
+
 local function ReadLearnedProfessions(...)
-    local entries, seen = {}, {}
+    local entries, actions, seen = {}, {}, {}
     for slot = 1, select("#", ...) do
         local index = select(slot, ...)
         if index then
             local name, icon, rank, maxRank, spells, offset, skillLine = GetProfessionInfo(index)
             if name and skillLine and skillLine > 0 and not seen[skillLine] then
                 seen[skillLine] = true
-                local canCraft = false
+                local canCraft, craftingName = false
+                local actionsForSkill = professionSpells[skillLine]
+                local bookSpells = {}
                 for spell = 1, spells do
                     local info = C_SpellBook.GetSpellBookItemInfo(offset + spell, Enum.SpellBookSpellBank.Player)
-                    if info and info.spellID and C_TradeSkillUI.CanTradeSkillShowCraftingUI(info.spellID) then
-                        canCraft = true
-                        break
+                    if not issecretvalue(info) and info and not issecretvalue(info.spellID) and info.spellID then
+                        if actionsForSkill and info.itemType == Enum.SpellBookItemType.Spell and not info.isPassive and not info.isOffSpec then
+                            bookSpells[info.spellID] = info
+                        end
+                        if not canCraft and C_TradeSkillUI.CanTradeSkillShowCraftingUI(info.spellID) then
+                            canCraft = true
+                            if not actionsForSkill then break end
+                            if not issecretvalue(info.name) then craftingName = info.name end
+                        end
+                    end
+                end
+                for _, spell in ipairs(actionsForSkill or {}) do
+                    local action = ReadProfessionSpell(spell, bookSpells)
+                    if action then
+                        table.insert(actions, action)
+                        if spell.ids[1] == FISHING_SPELL_ID then
+                            name = craftingName or ("%s (%s)"):format(name, canCraft and "crafting" or "overview")
+                        end
                     end
                 end
                 entries[#entries + 1] = {
-                    skillLine = skillLine,
+                    key = skillLine,
                     name = name,
                     icon = icon or "INV_Misc_QuestionMark",
                     rank = rank,
@@ -628,14 +693,19 @@ local function ReadLearnedProfessions(...)
             end
         end
     end
+    for _, action in ipairs(actions) do table.insert(entries, action) end
     return entries
 end
 local function ReadProfessions()
-    learnedProfessions = ReadLearnedProfessions(GetProfessions())
-    professionsBySkillLine = {}
-    for _, entry in ipairs(learnedProfessions) do
-        professionsBySkillLine[entry.skillLine] = entry
+    local entries = ReadLearnedProfessions(GetProfessions())
+    local layoutChanged = #entries ~= #learnedProfessions
+    wipe(professionsByKey)
+    for index, entry in ipairs(entries) do
+        layoutChanged = layoutChanged or entry.key ~= learnedProfessions[index].key
+        professionsByKey[entry.key] = entry
     end
+    learnedProfessions = entries
+    return layoutChanged
 end
 
 local function GetEntryData(mode, index)
@@ -644,7 +714,7 @@ local function GetEntryData(mode, index)
     if mode == "categories" then return categoryByID[index] end
     if mode == "macros" then return automaticActions[index] or actionsByID[index] end
     if mode == "pet" then return petEntries[index] end
-    if mode == "professions" then return professionsBySkillLine[index] end
+    if mode == "professions" then return professionsByKey[index] end
     if mode == "emotes" and type(index) == "string" then return nativeEmotes[index] end
     local config = PANEL_MODES[mode]
     if config and type(index) == "number" and index < 0 then
@@ -884,7 +954,7 @@ local function ForEachEntry(category, callback)
         return
     end
     if category == "professions" then
-        for _, data in ipairs(learnedProfessions) do callback(data.skillLine, data) end
+        for _, data in ipairs(learnedProfessions) do callback(data.key, data) end
         return
     end
     local mode = GetStorageMode(category)
@@ -1065,7 +1135,8 @@ local function LoadFavorites()
             if type(entry) == "table" then
                 -- Keep character-specific favorites even when the entry is unavailable.
                 local valid = GetEntryData(entry.mode, entry.index) or
-                    (entry.mode == "professions" and type(entry.index) == "number" and entry.index > 0 and entry.index % 1 == 0) or
+                    (entry.mode == "professions" and (professionSpellNames[entry.index]
+                        or type(entry.index) == "number" and entry.index > 0 and entry.index % 1 == 0)) or
                     (entry.mode == "macros" and type(entry.index) == "string")
                 if valid and not FindFavorite(entry.mode, entry.index) then
                     table.insert(favorites, { mode = entry.mode, index = entry.index })
@@ -1140,6 +1211,7 @@ local function GetEntryPreview(mode, index, data)
         return GetCustomEmoteText(data.action) or ns.emoteText[GetEmoteToken(data)] or ""
     end
     if data.actionType == "panel" then return "Open " .. data.name end
+    if mode == "professions" and data.actionType == "spell" then return data.preview end
     if data.actionType == "profession" then
         local kind = data.isPrimary and "Primary profession" or "Secondary profession"
         local action = data.canCraft and "Open crafting" or "Open professions overview"
@@ -1176,6 +1248,7 @@ local function GetLiveSpellTitle(id)
 end
 
 local function GetEntryName(mode, index, data)
+    if mode == "professions" then return data.name end
     if data.actionType == "spell" and not data.automatic then
         local name = GetLiveSpellTitle(data.actionID) or data.name
         local subtext = data.spellSubName
@@ -1694,6 +1767,7 @@ Entries.PANEL_MODES = PANEL_MODES
 Entries.ReadActions = ReadActions
 Entries.ReadPetActions = ReadPetActions
 Entries.ReadProfessions = ReadProfessions
+Entries.professionSpellNames = professionSpellNames
 Entries.RefreshCarriedActionItems = RefreshCarriedActionItems
 Entries.RequestActionItemData = RequestActionItemData
 Entries.OnActionItemDataLoad = OnActionItemDataLoad
